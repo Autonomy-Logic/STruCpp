@@ -35,7 +35,8 @@
  *     arrays, and FB instances all work, and different-field writes from
  *     different tasks all survive because they mutate the one shared object.
  *     A call on an FB instance holds the lock while the block's body runs, so
- *     the globals that body reaches are locked inside it.
+ *     the globals that body reaches are locked inside it; the compiler rejects
+ *     calls that could lock two globals in opposite orders.
  *
  * read() returns the real IEC value type — `V` itself, i.e. `IECVar<T>`, NOT the
  * underlying `T`. That matters for deduction: the constrained std-lib templates
