@@ -1123,6 +1123,9 @@ export function compile(
     ...(pipeline.mergedOptions.emitChunkMarkers
       ? { emitChunkMarkers: true }
       : {}),
+    ...(pipeline.mergedOptions.plainTopLevelGlobals === true
+      ? { plainTopLevelGlobals: true }
+      : {}),
   });
   codegen.setProjectModel(pipeline.projectModel!);
 

@@ -62,7 +62,7 @@ STruC++ implements the Structured Text (ST) language from IEC 61131-3. This docu
 | VAR_OUTPUT | Supported | Output parameters |
 | VAR_IN_OUT | Supported | Pass-by-reference parameters |
 | VAR_EXTERNAL | Supported | References either a CONFIGURATION or a file-level VAR_GLOBAL |
-| VAR_GLOBAL | Supported | Global variables (CONFIGURATION-scoped or file-level) |
+| VAR_GLOBAL | Supported | Global variables (CONFIGURATION-scoped or file-level). Both kinds are shared between tasks the same way: each access, including a call on a function block instance, is atomic under the global's own lock |
 | CONSTANT | Supported | Compile-time constants |
 | RETAIN | Supported | Allowed on `VAR`, `VAR_INPUT`, `VAR_OUTPUT` and `VAR_GLOBAL`, per IEC 61131-3. Rejected on `VAR_IN_OUT` / `VAR_TEMP` / `VAR_EXTERNAL`, and inside a `FUNCTION` or `METHOD` (no instance, nothing to retain). `VAR_TEMP` starts at its initial value on every call |
 | PERSISTENT | Partial | Accepted and treated as `RETAIN`. CODESYS also keeps a PERSISTENT value across a program download; that is not implemented, so the weaker shared guarantee is what is claimed |

@@ -1072,6 +1072,7 @@ export function compileLibrary(
     // they're persisted, so downstream consumers (legacy and
     // chunk-aware alike) see clean output.
     emitChunkMarkers: true,
+    plainTopLevelGlobals: true,
   };
   if (options.dependencies) {
     compileOpts.libraries = options.dependencies;

@@ -16,24 +16,26 @@
  * @brief Shared-global wrapper (value + per-global mutex) for VAR_GLOBAL /
  *        VAR_EXTERNAL.
  *
- * A CONFIGURATION `VAR_GLOBAL` is emitted as a `GlobalVar<V>` MEMBER of the
- * configuration — one object bundling the canonical storage (`value`, the real
- * IEC type, e.g. `IEC_BOOL` or a function-block type) with that global's own
- * mutex. A PROGRAM's `VAR_EXTERNAL` reference is emitted as a plain
- * `GlobalVar<V>*` pointing at that single canonical object. There is exactly one
- * mutex per global (it lives on the canonical); locking "through the external
- * pointer" locks the shared canonical.
+ * A CONFIGURATION `VAR_GLOBAL` and a non-CONSTANT top-level `VAR_GLOBAL` are
+ * each emitted as one file-scope `GlobalVar<V>` — the canonical storage
+ * (`value`, the real IEC type, e.g. `IEC_BOOL` or a function-block type) with
+ * that global's own mutex. A PROGRAM's `VAR_EXTERNAL` reference to a
+ * configuration global is a plain `GlobalVar<V>*` pointing at that object; other
+ * bodies reach the object itself. There is exactly one mutex per global (it
+ * lives on the canonical); locking "through the external pointer" locks the
+ * shared canonical.
  *
  *   - NON-THREADED (baremetal / single task): the mutex and locks compile out;
  *     accesses go straight to `value`. Zero overhead.
  *
  *   - STRUCPP_THREADED (openplc-runtime v4): every access (read / write / field
- *     / FB call) is serialized on the global's own mutex — fine-grained, so a
- *     lock is held for exactly one access and never nested with another global's
- *     lock (deadlock-free). Contract: per-access validity (no torn read/write);
+ *     / FB call / method call) is serialized on the global's own mutex and held
+ *     for that access only. Contract: per-access validity (no torn read/write);
  *     conflicts resolve last-writer-in-time. Data-agnostic — scalars, structs,
  *     arrays, and FB instances all work, and different-field writes from
  *     different tasks all survive because they mutate the one shared object.
+ *     A call on an FB instance holds the lock while the block's body runs, so
+ *     the globals that body reaches are locked inside it.
  *
  * read() returns the real IEC value type — `V` itself, i.e. `IECVar<T>`, NOT the
  * underlying `T`. That matters for deduction: the constrained std-lib templates

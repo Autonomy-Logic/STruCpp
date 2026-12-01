@@ -1,17 +1,15 @@
 /**
  * VAR_EXTERNAL resolution against **file-level** VAR_GLOBAL blocks.
  *
- * STruC++ emits the two kinds of global differently:
+ * Both a CONFIGURATION VAR_GLOBAL and a non-CONSTANT file-level VAR_GLOBAL (a GVL)
+ * become an `inline GlobalVar<V>` (value + mutex). A PROGRAM reaches a
+ * configuration global through a `GlobalVar<V>*` member; every POU reaches a
+ * file-level global through the file-scope object itself, by name.
  *
- *   - a CONFIGURATION VAR_GLOBAL becomes `inline GlobalVar<V>` (value + mutex),
- *     reached by each POU through a `GlobalVar<V>*` member;
- *   - a file-level VAR_GLOBAL (a GVL) becomes plain file-scope storage that every
- *     POU in the unit already reaches by name.
- *
- * VAR_EXTERNAL resolution used to consider only the first kind, so declaring a
- * file-level global via VAR_EXTERNAL — which IEC 61131-3 not only allows but
- * expects — failed with "no matching VAR_GLOBAL declaration". For the second kind
- * the declaration is documentation: it must validate, and it must NOT add a
+ * VAR_EXTERNAL resolution used to consider only configuration globals, so
+ * declaring a file-level global via VAR_EXTERNAL — which IEC 61131-3 not only
+ * allows but expects — failed with "no matching VAR_GLOBAL declaration". For a
+ * file-level global the declaration must validate, and it must NOT add a
  * pointer member, which would shadow the very global being referenced.
  */
 
@@ -39,9 +37,10 @@ describe("VAR_EXTERNAL against a file-level VAR_GLOBAL", () => {
     `);
     expect(errorMessages(result)).toEqual([]);
     expect(result.success).toBe(true);
-    // Plain file-scope storage, and the body writes it directly.
-    expect(result.headerCode).toContain("inline IEC_REAL GX = 1.0;");
-    expect(result.cppCode).toContain("GX = GX * 2.0f;");
+    expect(result.headerCode).toContain("inline GlobalVar<IEC_REAL> GX{1.0};");
+    expect(result.cppCode).toContain(
+      "(&strucpp::GX)->write((&strucpp::GX)->read() * 2.0f);",
+    );
   });
 
   it("adds no pointer member or constructor parameter for it", () => {
@@ -75,7 +74,9 @@ describe("VAR_EXTERNAL against a file-level VAR_GLOBAL", () => {
     expect(errorMessages(result)).toEqual([]);
     expect(result.success).toBe(true);
     expect(result.headerCode).not.toContain("GlobalVar<IEC_INT>* COUNTER");
-    expect(result.cppCode).toContain("COUNTER = COUNTER + 1;");
+    expect(result.cppCode).toContain(
+      "(&strucpp::COUNTER)->write((&strucpp::COUNTER)->read() + 1);",
+    );
   });
 
   it("resolves a struct-typed global and reads its fields", () => {
@@ -100,7 +101,9 @@ describe("VAR_EXTERNAL against a file-level VAR_GLOBAL", () => {
     `);
     expect(errorMessages(result)).toEqual([]);
     expect(result.success).toBe(true);
-    expect(result.cppCode).toContain("OUT = S.HI - S.LO;");
+    expect(result.cppCode).toContain(
+      "(&strucpp::OUT)->write((&strucpp::S)->with_lock([&](auto* __glk){ return (*__glk).HI; }) - (&strucpp::S)->with_lock([&](auto* __glk){ return (*__glk).LO; }));",
+    );
   });
 
   it("reports a type mismatch against the file-level global", () => {

@@ -63,7 +63,11 @@ describeIfGpp("64-bit integer literals — generated C++", () => {
       // aborts on it before reaching the literal this test is about. They cannot
       // become a static-local — generated_debug.cpp takes their address into
       // PROGMEM, which needs a constant.
-      extraFlags: ["-pedantic-errors", "-Wno-c++17-extensions", "-Werror=overflow"],
+      extraFlags: [
+        "-pedantic-errors",
+        "-Wno-c++17-extensions",
+        "-Werror=overflow",
+      ],
       mainCode: `#include <iostream>\n\nint main() {\n    using namespace strucpp;\n${mainBody}\n    return 0;\n}\n`,
     });
   }
@@ -75,7 +79,7 @@ describeIfGpp("64-bit integer literals — generated C++", () => {
         big : LINT := 9007199254740993;
       END_VAR
       `,
-      `    std::cout << BIG << std::endl;`,
+      `    std::cout << BIG.value << std::endl;`,
       "intlit_global_2p53",
     );
     // Rounded through a double this prints ...992.
@@ -91,7 +95,7 @@ describeIfGpp("64-bit integer literals — generated C++", () => {
         u : ULINT := 18446744073709551615;
       END_VAR
       `,
-      `    std::cout << HI << " " << LO << " " << U << std::endl;`,
+      `    std::cout << HI.value << " " << LO.value << " " << U.value << std::endl;`,
       "intlit_global_bounds",
     );
     expect(output).toBe(
@@ -129,7 +133,7 @@ describeIfGpp("64-bit integer literals — generated C++", () => {
         s : Big;
       END_VAR
       `,
-      `    std::cout << S.A << " " << S.B << std::endl;`,
+      `    std::cout << S.value.A << " " << S.value.B << std::endl;`,
       "intlit_struct_default",
     );
     expect(output).toBe("9007199254740993 18446744073709551615");
@@ -159,7 +163,7 @@ describeIfGpp("64-bit integer literals — generated C++", () => {
         h : ULINT := 16#FFFFFFFFFFFFFFFF;
       END_VAR
       `,
-      `    std::cout << H << std::endl;`,
+      `    std::cout << H.value << std::endl;`,
       "intlit_based_max",
     );
     expect(output).toBe("18446744073709551615");
@@ -174,7 +178,7 @@ describeIfGpp("64-bit integer literals — generated C++", () => {
         c : INT := 008;
       END_VAR
       `,
-      `    std::cout << A << " " << B << " " << C << std::endl;`,
+      `    std::cout << A.value << " " << B.value << " " << C.value << std::endl;`,
       "intlit_leading_zero",
     );
     // Raw digits would make B octal 8, and C would not compile at all.

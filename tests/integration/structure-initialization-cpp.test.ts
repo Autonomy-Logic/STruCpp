@@ -103,7 +103,7 @@ describeIfGpp("structure initializers — generated C++", () => {
         d := s.hi - s.lo;
       END_PROGRAM
       `,
-      `    std::cout << S.LO.get() << " " << S.HI.get() << std::endl;`,
+      `    std::cout << S.value.LO.get() << " " << S.value.HI.get() << std::endl;`,
       "structinit_global",
     );
     expect(output).toBe("4 22");
@@ -117,7 +117,7 @@ describeIfGpp("structure initializers — generated C++", () => {
         s : Scale := (hi := 22.0, lo := 5.0);
       END_VAR
       `,
-      `    std::cout << S.LO.get() << " " << S.HI.get() << std::endl;`,
+      `    std::cout << S.value.LO.get() << " " << S.value.HI.get() << std::endl;`,
       "structinit_order",
     );
     expect(output).toBe("5 22");
@@ -131,7 +131,7 @@ describeIfGpp("structure initializers — generated C++", () => {
         s : Scale := (hi := 22.0);
       END_VAR
       `,
-      `    std::cout << S.LO.get() << " " << S.HI.get() << std::endl;`,
+      `    std::cout << S.value.LO.get() << " " << S.value.HI.get() << std::endl;`,
       "structinit_partial",
     );
     // lo keeps 4.0 from the STRUCT declaration, not 0.
@@ -168,7 +168,7 @@ describeIfGpp("structure initializers — generated C++", () => {
         o : Outer := (i := (b := 20), c := 30);
       END_VAR
       `,
-      `    std::cout << O.I.A.get() << " " << O.I.B.get() << " " << O.C.get() << std::endl;`,
+      `    std::cout << O.value.I.A.get() << " " << O.value.I.B.get() << " " << O.value.C.get() << std::endl;`,
       "structinit_nested",
     );
     // i.a keeps its own default 1; i.b and c are overwritten.
@@ -209,7 +209,7 @@ describeIfGpp("structure initializers — generated C++", () => {
         b : Buf := (data := [7, 8, 9], n := 3);
       END_VAR
       `,
-      `    std::cout << B.DATA[0].get() << " " << B.DATA[2].get() << " " << B.N.get() << std::endl;`,
+      `    std::cout << B.value.DATA[0].get() << " " << B.value.DATA[2].get() << " " << B.value.N.get() << std::endl;`,
       "structinit_array_member",
     );
     expect(output).toBe("7 9 3");
@@ -253,7 +253,7 @@ describeIfGpp("structure initializers — generated C++", () => {
         o : Outer;
       END_VAR
       `,
-      `    std::cout << O.I.A.get() << " " << O.B.get() << std::endl;`,
+      `    std::cout << O.value.I.A.get() << " " << O.value.B.get() << std::endl;`,
       "structinit_field_default",
     );
     expect(output).toBe("5 7");
@@ -270,7 +270,7 @@ describeIfGpp("structure initializers — generated C++", () => {
         p : Origin;
       END_VAR
       `,
-      `    std::cout << P.X.get() << " " << P.Y.get() << std::endl;`,
+      `    std::cout << P.value.X.get() << " " << P.value.Y.get() << std::endl;`,
       "structinit_type_default",
     );
     expect(output).toBe("1.5 2.5");
@@ -287,7 +287,7 @@ describeIfGpp("structure initializers — generated C++", () => {
       END_VAR
       `,
       // An alias of an elementary type is the raw C++ type, not an IECVar.
-      `    std::cout << S << std::endl;`,
+      `    std::cout << S.value << std::endl;`,
       "structinit_simple_type_default",
     );
     expect(output).toBe("25");
@@ -738,7 +738,7 @@ describeIfGpp(
         g : ARRAY[0..3] OF INT := [4(8)];
       END_VAR
       `,
-        `    std::cout << G[0].get() << G[3].get() << std::endl;`,
+        `    std::cout << G.value[0].get() << G.value[3].get() << std::endl;`,
         "arrayinit_repetition_global",
       );
       expect(output).toBe("88");

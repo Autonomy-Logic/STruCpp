@@ -62,6 +62,7 @@ import {
   parseDtLiteralToNs,
   parseTimeLiteral,
   parseTodLiteralToNs,
+  toProjectVarDeclaration,
 } from "../project-model.js";
 import { isElementaryType, TypeRegistry } from "../semantic/type-registry.js";
 import {
@@ -293,6 +294,9 @@ export interface CodeGenOptions {
    *  for function-level tree-shaking. Off by default — production
    *  compiles produce identical output regardless. */
   emitChunkMarkers?: boolean;
+
+  /** Emit non-CONSTANT top-level VAR_GLOBALs as plain storage instead of `GlobalVar<V>`, as a library build does. */
+  plainTopLevelGlobals?: boolean;
 }
 
 /**
@@ -545,6 +549,15 @@ export class CodeGenerator {
 
   /** Lazily built hooks for structure-initializer lowering (see getStructInitEmitter). */
   private structInitEmitter?: StructInitEmitter;
+
+  /** Non-CONSTANT top-level VAR_GLOBALs emitted as `GlobalVar<V>`, by upper-case name. */
+  private sharedUnitGlobals = new Map<string, ProjectVarDeclaration>();
+
+  /** Upper-case names declared in a VAR_EXTERNAL block of the current scope. */
+  private currentScopeExternals = new Set<string>();
+
+  /** Upper-case names of the members the current function block inherits. */
+  private inheritedMemberNames = new Set<string>();
 
   /** Lazily built type names of the file-level VAR_GLOBALs, by upper-case name (see fileScopeGlobalTypes). */
   private fileScopeGlobalTypeCache?: Map<string, string>;
@@ -1070,7 +1083,11 @@ export class CodeGenerator {
       .map((block) => ({
         block,
         decls: block.declarations.filter(
-          (decl) => holdsInstance(decl) === fbInstances,
+          (decl) =>
+            holdsInstance(decl) === fbInstances &&
+            !decl.names.some((n) =>
+              this.sharedUnitGlobals.has(n.toUpperCase()),
+            ),
         ),
       }))
       .filter((b) => b.decls.length > 0);
@@ -1236,6 +1253,7 @@ export class CodeGenerator {
     this.codegenWarnings = [];
     this.tempVarCounter = 0;
     this.ast = ast; // Store AST for looking up program bodies
+    this.sharedUnitGlobals = this.collectSharedUnitGlobals(ast);
 
     // Build set of known FB types from AST (library FB types already registered
     // via registerLibraryFBTypes() before generate() is called)
@@ -1643,7 +1661,7 @@ export class CodeGenerator {
     // Configuration VAR_GLOBALs as file-scope singletons — emitted before the
     // FB/program classes so their bodies (and FB constructors that bind a
     // VAR_EXTERNAL pointer to a global) can name them.
-    this.emitFileScopeGlobals();
+    this.emitSharedGlobals(false);
 
     // Generate function block class declarations (topologically sorted by dependency)
     for (const fb of this.sortedFBs) {
@@ -1653,6 +1671,7 @@ export class CodeGenerator {
     }
 
     this.emitGvlGlobals(ast, true);
+    this.emitSharedGlobals(true);
 
     // Generate program class declarations
     if (this.projectModel) {
@@ -3082,61 +3101,90 @@ export class CodeGenerator {
     }
   }
 
-  private emitFileScopeGlobals(): void {
-    if (!this.projectModel) return;
-    const seen = new Set<string>();
-    let emittedAny = false;
-    for (const config of this.projectModel.configurations) {
-      if (this.hostConfigurations.has(config.name.toUpperCase())) continue;
-      for (const gvar of config.globalVars) {
-        const key = gvar.name.toUpperCase();
-        // Same name across configurations = one canonical global (strucpp
-        // already treats them as such); emit its storage once.
-        if (seen.has(key)) continue;
-        seen.add(key);
-
-        const cppType = this.mapTypeRefToCpp(this.projectVarToTypeRef(gvar));
-        // GlobalVar's initialising constructor is a template
-        // (`template<typename T> explicit GlobalVar(T)`), so a bare braced list
-        // has nothing to deduce from — name the type for aggregate initialisers
-        // (array literals) and pass everything else straight through.
-        const rawInit = this.projectVarInitializer(gvar) ?? "";
-        const initVal = rawInit.startsWith("{")
-          ? `${cppType}${rawInit}`
-          : rawInit;
-
-        if (!emittedAny) {
-          this.emitHeader(
-            "// Configuration VAR_GLOBAL storage — file-scope so every POU " +
-              "(program or nested function block) reaches the one canonical " +
-              "GlobalVar<V> (value + mutex).",
-          );
-          emittedAny = true;
-        }
-        // Must stay a real object — generated_debug.cpp takes `&name` into PROGMEM.
-        this.emitHeader(
-          `inline GlobalVar<${cppType}> ${gvar.name}{${initVal}};`,
-        );
-
-        // A located VAR_GLOBAL (`AT %IX/%QX/%MW ...`) enters the located-vars
-        // descriptor so the runtime binds it to the I/O image. Owner "@config"
-        // (not a real program) keeps it out of every program's located_range.
-        if (gvar.address) {
-          this.collectLocatedVarFromModel(
-            {
-              name: gvar.name,
-              typeName: gvar.typeName,
-              address: gvar.address,
-              // Carried through so a located ARRAY global expands to one
-              // descriptor per element rather than binding only its first.
-              arrayDimensions: gvar.arrayDimensions,
-            },
-            "@config",
+  /** Non-CONSTANT top-level VAR_GLOBALs this unit owns, unless `plainTopLevelGlobals` keeps them plain. */
+  private collectSharedUnitGlobals(
+    ast: CompilationUnit,
+  ): Map<string, ProjectVarDeclaration> {
+    const globals = new Map<string, ProjectVarDeclaration>();
+    if (this.options.plainTopLevelGlobals === true) return globals;
+    for (const block of ast.globalVarBlocks) {
+      if (block.isConstant || this.isHostOwned(block)) continue;
+      for (const decl of block.declarations) {
+        for (const name of decl.names) {
+          globals.set(
+            name.toUpperCase(),
+            toProjectVarDeclaration(name, decl, block),
           );
         }
       }
     }
-    if (emittedAny) this.emitHeader("");
+    return globals;
+  }
+
+  /** CONFIGURATION VAR_GLOBALs this unit emits, the first declaration of each name. */
+  private configurationGlobals(): ProjectVarDeclaration[] {
+    if (!this.projectModel) return [];
+    const seen = new Set<string>();
+    const globals: ProjectVarDeclaration[] = [];
+    for (const config of this.projectModel.configurations) {
+      if (this.hostConfigurations.has(config.name.toUpperCase())) continue;
+      for (const gvar of config.globalVars) {
+        const key = gvar.name.toUpperCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        globals.push(gvar);
+      }
+    }
+    return globals;
+  }
+
+  /** A global whose type is a function block, or an array of one, needs its class complete where it is defined. */
+  private holdsFBInstance(gvar: ProjectVarDeclaration): boolean {
+    return (
+      this.isFBType(gvar.typeName) ||
+      (gvar.elementTypeName !== undefined &&
+        this.isFBType(gvar.elementTypeName))
+    );
+  }
+
+  /**
+   * Emits the shared globals (CONFIGURATION VAR_GLOBALs and non-CONSTANT top-level VAR_GLOBALs) as file-scope
+   * `GlobalVar<V>` objects. Those holding a function block instance (`fbInstances`) go after the function block
+   * classes; the others go before them.
+   */
+  private emitSharedGlobals(fbInstances: boolean): void {
+    const globals = [
+      ...this.configurationGlobals(),
+      ...this.sharedUnitGlobals.values(),
+    ].filter((gvar) => this.holdsFBInstance(gvar) === fbInstances);
+    if (globals.length === 0) return;
+    this.emitHeader(
+      "// Shared VAR_GLOBAL storage: one file-scope GlobalVar<V> (value + mutex) per global.",
+    );
+    for (const gvar of globals) {
+      const cppType = this.mapTypeRefToCpp(this.projectVarToTypeRef(gvar));
+      const rawInit = this.projectVarInitializer(gvar) ?? "";
+      const initVal = rawInit.startsWith("{")
+        ? `${cppType}${rawInit}`
+        : rawInit;
+      // Must stay a real object: generated_debug.cpp takes `&name` into PROGMEM.
+      this.emitHeaderChunkMarker("begin", "inlineGlobal", gvar.name);
+      this.emitHeader(`inline GlobalVar<${cppType}> ${gvar.name}{${initVal}};`);
+      this.emitHeaderChunkMarker("end", "inlineGlobal", gvar.name);
+
+      if (gvar.address) {
+        this.collectLocatedVarFromModel(
+          {
+            name: gvar.name,
+            typeName: gvar.typeName,
+            address: gvar.address,
+            arrayDimensions: gvar.arrayDimensions,
+          },
+          "@config",
+        );
+      }
+    }
+    this.emitHeader("");
   }
 
   /**
@@ -3542,12 +3590,21 @@ export class CodeGenerator {
     // through with_lock. The RHS is computed into a temp first, so any
     // composite-global reads in it take + release their locks before we take the
     // target's lock — at most one global lock is ever held at a time.
+    const sharedTarget =
+      stmt.target.kind === "VariableExpression" && !stmt.target.isDereference
+        ? this.sharedGlobalPointer(stmt.target.name)
+        : undefined;
     if (
       stmt.target.kind === "VariableExpression" &&
-      !stmt.target.isDereference &&
-      this.compositeExternals.has(stmt.target.name.toUpperCase())
+      sharedTarget !== undefined &&
+      (sharedTarget.composite || stmt.target.fieldAccess.length > 0)
     ) {
-      this.emitCompositeGlobalWrite(stmt.target, stmt.value, indent);
+      this.emitCompositeGlobalWrite(
+        stmt.target,
+        stmt.value,
+        indent,
+        sharedTarget.ptr,
+      );
       return;
     }
 
@@ -3612,11 +3669,10 @@ export class CodeGenerator {
     if (
       stmt.target.kind === "VariableExpression" &&
       stmt.target.fieldAccess.length === 0 &&
-      !stmt.target.isDereference &&
-      this.programExternals.has(stmt.target.name.toUpperCase())
+      sharedTarget !== undefined
     ) {
       const value = this.generateExpression(stmt.value);
-      this.emit(`${indent}${stmt.target.name}->write(${value});`);
+      this.emit(`${indent}${sharedTarget.ptr}->write(${value});`);
       return;
     }
 
@@ -3643,9 +3699,9 @@ export class CodeGenerator {
     target: VariableExpression,
     valueExpr: Expression,
     indent: string,
+    ptr: string,
   ): void {
     const nameUpper = target.name.toUpperCase();
-    const ptr = this.resolveVariableBaseName(target.name);
     const tmp = `__gwv_${this.tempVarCounter++}`;
     const value = this.generateExpression(valueExpr);
     this.emit(`${indent}auto ${tmp} = ${value};`);
@@ -4304,13 +4360,15 @@ export class CodeGenerator {
     // read() yields the real IEC type, so it stays deduction-friendly in
     // std-lib templates (NOT/ADD/...). Composite externals use `->value`
     // directly (handled at the base below), not read().
+    const shared = expr.isDereference
+      ? undefined
+      : this.sharedGlobalPointer(expr.name);
     if (
-      this.programExternals.has(nameUpper) &&
-      !this.compositeExternals.has(nameUpper) &&
-      expr.fieldAccess.length === 0 &&
-      !expr.isDereference
+      shared !== undefined &&
+      !shared.composite &&
+      expr.fieldAccess.length === 0
     ) {
-      return `${expr.name}->read()`;
+      return `${shared.ptr}->read()`;
     }
 
     // Composite / array shared-global READ (VAR_EXTERNAL to a composite
@@ -4320,10 +4378,9 @@ export class CodeGenerator {
     // GlobalVar::with_lock (compiled out when not STRUCPP_THREADED), and each
     // with_lock is self-contained (acquire → return → release), so several
     // composite-global reads in one expression are sequential, never nested.
-    if (this.compositeExternals.has(nameUpper) && !expr.isDereference) {
-      const ptr = this.resolveVariableBaseName(expr.name);
+    if (shared !== undefined) {
       const inner = this.renderAccessTail("(*__glk)", expr, nameUpper);
-      return `${ptr}->with_lock([&](auto* __glk){ return ${inner}; })`;
+      return `${shared.ptr}->with_lock([&](auto* __glk){ return ${inner}; })`;
     }
 
     // Handle THIS reference
@@ -5004,7 +5061,18 @@ export class CodeGenerator {
    * e.g., fb.method1(args).method2(args) → fb.method1(args).method2(args)
    */
   private generateMethodCallExpression(expr: MethodCallExpression): string {
-    const obj = this.generateExpression(expr.object);
+    const sharedObject =
+      expr.object.kind === "VariableExpression" && !expr.object.isDereference
+        ? this.sharedGlobalPointer(expr.object.name)
+        : undefined;
+    const obj =
+      sharedObject !== undefined && expr.object.kind === "VariableExpression"
+        ? this.renderAccessTail(
+            "(*__glk)",
+            expr.object,
+            expr.object.name.toUpperCase(),
+          )
+        : this.generateExpression(expr.object);
     const objType = this.methodCallObjectType(expr.object);
     const args = this.methodCallArguments(
       objType,
@@ -5016,7 +5084,10 @@ export class CodeGenerator {
       objType !== undefined
         ? this.resolveMethodName(objType, expr.methodName)
         : this.resolveMethodNameGlobal(expr.methodName);
-    return `${obj}${this.memberAccessSeparator(objType)}${method}(${args})`;
+    const call = `${obj}${this.memberAccessSeparator(objType)}${method}(${args})`;
+    return sharedObject !== undefined
+      ? `${sharedObject.ptr}->with_lock([&](auto* __glk){ return ${call}; })`
+      : call;
   }
 
   /** Declaration of a method of a function block's lineage, or of an interface and the interfaces it extends. */
@@ -5537,12 +5608,16 @@ export class CodeGenerator {
 
       // Resolve method name case from declaration
       const prefixUpper = prefix.toUpperCase();
+      const sharedPrefix =
+        prefixUpper === "THIS" || prefixUpper === "SUPER"
+          ? undefined
+          : this.sharedGlobalPointer(prefix);
       const varType =
         prefixUpper === "THIS"
           ? this.currentFBName
           : prefixUpper === "SUPER"
             ? this.currentFBExtends
-            : this.variableTypeName(prefix);
+            : (this.variableTypeName(prefix) ?? sharedPrefix?.typeName);
       const args = this.methodCallArguments(
         varType,
         methodName,
@@ -5557,6 +5632,8 @@ export class CodeGenerator {
         return `this->${resolvedMethod}(${args.join(", ")})`;
       } else if (prefix.toUpperCase() === "SUPER" && this.currentFBExtends) {
         return `${this.currentFBExtends}::${resolvedMethod}(${args.join(", ")})`;
+      } else if (sharedPrefix !== undefined) {
+        return `${sharedPrefix.ptr}->with_lock([&](auto* __glk){ return (*__glk)${this.memberAccessSeparator(varType)}${resolvedMethod}(${args.join(", ")}); })`;
       } else {
         return `${prefix}${this.memberAccessSeparator(varType)}${resolvedMethod}(${args.join(", ")})`;
       }
@@ -6134,6 +6211,8 @@ export class CodeGenerator {
     this.currentScopeVarTypes.clear();
     this.currentScopeVarRefKinds.clear();
     this.currentScopeVarTypeRefs.clear();
+    this.currentScopeExternals.clear();
+    this.inheritedMemberNames.clear();
     this.memberMangledNames.clear();
     this.registerInheritedMemberNames();
     for (const block of varBlocks) this.registerScopeBlock(block, true);
@@ -6144,6 +6223,8 @@ export class CodeGenerator {
     for (const decl of block.declarations) {
       for (const name of decl.names) {
         const upper = name.toUpperCase();
+        if (block.blockType === "VAR_EXTERNAL")
+          this.currentScopeExternals.add(upper);
         this.currentScopeVarTypes.set(upper, decl.type.name);
         this.currentScopeVarTypeRefs.set(upper, decl.type);
         if (
@@ -6181,6 +6262,7 @@ export class CodeGenerator {
         for (const block of base.varBlocks) {
           for (const decl of block.declarations) {
             for (const name of decl.names) {
+              this.inheritedMemberNames.add(name.toUpperCase());
               const cpp = mangledMemberName(name, decl.type.name, {
                 isUserDefinedType: (t) => this.isUserDefinedType(t),
                 methodNames,
@@ -6194,6 +6276,7 @@ export class CodeGenerator {
         continue;
       }
       for (const v of this.libraryMembers(base.name)) {
+        this.inheritedMemberNames.add(v.name.toUpperCase());
         if (v.cppName !== undefined && v.cppName !== v.name) {
           this.memberMangledNames.set(v.name.toUpperCase(), v.cppName);
         }
@@ -6206,6 +6289,50 @@ export class CodeGenerator {
    */
   private exitScope(): void {
     this.currentScopeVarTypes.clear();
+    this.currentScopeExternals.clear();
+    this.inheritedMemberNames.clear();
+  }
+
+  /**
+   * The `GlobalVar<V>` a name in the current body accesses, as a pointer expression, or undefined when the name is
+   * not a shared global: a PROGRAM's or function block's VAR_EXTERNAL member pointer, or the file-scope object of a
+   * top-level VAR_GLOBAL (reached by name or through VAR_EXTERNAL) or of a CONFIGURATION global a function reaches
+   * through VAR_EXTERNAL. A local or member of the same name hides the global.
+   */
+  private sharedGlobalPointer(
+    name: string,
+  ): { ptr: string; composite: boolean; typeName?: string } | undefined {
+    const upper = name.toUpperCase();
+    if (this.programExternals.has(upper)) {
+      return {
+        ptr: this.resolveVariableBaseName(name),
+        composite: this.compositeExternals.has(upper),
+      };
+    }
+    const external = this.currentScopeExternals.has(upper);
+    if (
+      (this.currentScopeVarTypes.has(upper) && !external) ||
+      this.inheritedMemberNames.has(upper)
+    ) {
+      return undefined;
+    }
+    const gvar =
+      this.sharedUnitGlobals.get(upper) ??
+      (external
+        ? this.configurationGlobals().find(
+            (g) => g.name.toUpperCase() === upper,
+          )
+        : undefined);
+    if (gvar === undefined) return undefined;
+    const ns = this.projectModel
+      ? getProjectNamespace(this.projectModel)
+      : "strucpp";
+    return {
+      ptr: `(&${ns}::${gvar.name})`,
+      composite:
+        gvar.arrayDimensions !== undefined || !isElementaryType(gvar.typeName),
+      typeName: gvar.typeName,
+    };
   }
 
   /**
@@ -6412,28 +6539,24 @@ export class CodeGenerator {
   ): void {
     const rawName = this.resolveVariableBaseName(call.functionName);
 
-    // Calling a function-block instance that is a shared global: not yet
-    // supported (see generateVariableExpression for the rationale). An FB call
-    // mutates instance state and reads its outputs across several emitted
-    // lines; doing that safely needs a single with_lock() spanning the whole
-    // call, which is a follow-up phase. Fail loudly.
-    if (this.compositeExternals.has(call.functionName.toUpperCase())) {
-      throw new Error(
-        `Shared global '${call.functionName}' is a function-block instance and ` +
-          `is invoked in a program body. Calling a shared function-block global ` +
-          `is not yet supported in the mutex-based shared-global model — scalar ` +
-          `globals only for now.`,
-      );
-    }
+    const sharedRoot =
+      call.instance === undefined
+        ? this.sharedGlobalPointer(call.functionName)
+        : call.instance.kind === "VariableExpression" &&
+            !call.instance.isDereference
+          ? this.sharedGlobalPointer(call.instance.name)
+          : undefined;
 
     // `units[0](…)` invokes an element rather than a bare instance: the target
     // is the subscripted expression, and the FB type is the array's element
     // type. Everything below (input assignment, the call, inout copy-back,
     // output capture) then works against that expression unchanged.
     const instanceName =
-      call.instance !== undefined
-        ? this.generateExpression(call.instance)
-        : (this.memberMangledNames.get(rawName.toUpperCase()) ?? rawName);
+      sharedRoot !== undefined
+        ? ""
+        : call.instance !== undefined
+          ? this.generateExpression(call.instance)
+          : (this.memberMangledNames.get(rawName.toUpperCase()) ?? rawName);
 
     // Resolve FB type for positional argument mapping
     const fbTypeName = this.getFBInvocationType(
@@ -6462,6 +6585,30 @@ export class CodeGenerator {
         : undefined;
     const paramName = (arg: Argument): string | undefined =>
       bound !== undefined ? bound.get(arg)?.name : arg.name?.toUpperCase();
+
+    if (sharedRoot !== undefined) {
+      const instanceTail =
+        call.instance !== undefined &&
+        call.instance.kind === "VariableExpression"
+          ? this.renderAccessTail(
+              "(*__glk)",
+              call.instance,
+              call.instance.name.toUpperCase(),
+            )
+          : "(*__glk)";
+      this.emitSharedFBInvocation(
+        call,
+        indent,
+        sharedRoot.ptr,
+        instanceTail,
+        fbTypeName,
+        filteredArgs,
+        paramName,
+        enExpr,
+        enoVar,
+      );
+      return;
+    }
 
     // Assign input parameters (named or positional)
     let positionalIndex = 0;
@@ -6537,6 +6684,85 @@ export class CodeGenerator {
   }
 
   /**
+   * Call a function block instance held by a shared global as one access under that global's mutex: argument and EN
+   * values are evaluated before the lock, the inputs, the call and the copy of the outputs and VAR_IN_OUT values run
+   * inside it, and the copies are written to their targets after it is released.
+   */
+  private emitSharedFBInvocation(
+    call: FunctionCallExpression,
+    indent: string,
+    ptr: string,
+    instanceTail: string,
+    fbTypeName: string | undefined,
+    args: Argument[],
+    paramName: (arg: Argument) => string | undefined,
+    enExpr: string | null,
+    enoVar: string | null,
+  ): void {
+    if (fbTypeName === undefined) {
+      throw new Error(
+        `Internal error: no function block type for the call of shared global '${call.functionName}'.`,
+      );
+    }
+    const fbClass = this.mapVarTypeToCpp(fbTypeName);
+    const inner = indent + this.options.indent;
+    const body = inner + this.options.indent;
+    const temp = (): string => `__gfb_${this.tempVarCounter++}`;
+    const inoutParams = this.fbInoutParams.get(fbTypeName.toUpperCase());
+
+    const inputs: Array<{ member: string; temp: string }> = [];
+    const copies: Array<{ member: string; temp: string; target: Expression }> =
+      [];
+    this.emit(`${indent}{`);
+    for (const arg of args) {
+      const param = paramName(arg);
+      if (param === undefined) continue;
+      const member = this.fbParamMemberName(arg.name ?? param, fbTypeName);
+      if (arg.isOutput) {
+        if (arg.name === undefined) continue;
+      } else {
+        const t = temp();
+        this.emit(`${inner}auto ${t} = ${this.generateExpression(arg.value)};`);
+        inputs.push({ member, temp: t });
+        if (arg.name === undefined || inoutParams?.has(param) !== true) {
+          continue;
+        }
+      }
+      const t = temp();
+      this.emit(`${inner}decltype(${fbClass}::${member}) ${t}{};`);
+      copies.push({ member, temp: t, target: arg.value });
+    }
+    const enTemp = enExpr !== null ? temp() : null;
+    if (enTemp !== null) this.emit(`${inner}bool ${enTemp} = ${enExpr};`);
+    const enoTemp = enoVar !== null ? temp() : null;
+    if (enoTemp !== null) this.emit(`${inner}bool ${enoTemp} = false;`);
+
+    this.emit(`${inner}${ptr}->with_lock([&](auto* __glk) {`);
+    this.emit(`${body}auto& __gfb = ${instanceTail};`);
+    for (const input of inputs) {
+      this.emit(`${body}__gfb.${input.member} = ${input.temp};`);
+    }
+    this.emitEnEnoWrapper(
+      body,
+      enTemp,
+      enoTemp,
+      (bi) => {
+        this.emitPOUCallLine("__gfb", call.functionName, bi);
+      },
+      "__gfb.ENO",
+    );
+    for (const copy of copies) {
+      this.emit(`${body}${copy.temp} = __gfb.${copy.member};`);
+    }
+    this.emit(`${inner}});`);
+    for (const copy of copies) {
+      this.emitCaptureToLvalue(copy.target, copy.temp, inner);
+    }
+    if (enoTemp !== null) this.emit(`${inner}${enoVar} = ${enoTemp};`);
+    this.emit(`${indent}}`);
+  }
+
+  /**
    * Parameters of a call to a function block or program instance of type `typeName`, from the unit's blocks and
    * programs and the linked libraries' blocks; undefined when the type's declaration is not known.
    */
@@ -6580,12 +6806,16 @@ export class CodeGenerator {
     indent: string,
   ): void {
     if (this.emitConfigurationGlobalStore(target, source, indent)) return;
+    const shared =
+      target.kind === "VariableExpression" && !target.isDereference
+        ? this.sharedGlobalPointer(target.name)
+        : undefined;
     if (
       target.kind === "VariableExpression" &&
-      !target.isDereference &&
-      this.compositeExternals.has(target.name.toUpperCase())
+      shared !== undefined &&
+      (shared.composite || target.fieldAccess.length > 0)
     ) {
-      const ptr = this.resolveVariableBaseName(target.name);
+      const ptr = shared.ptr;
       const lv = this.renderAccessTail(
         "(*__glk)",
         target,
@@ -6603,10 +6833,9 @@ export class CodeGenerator {
     if (
       target.kind === "VariableExpression" &&
       target.fieldAccess.length === 0 &&
-      !target.isDereference &&
-      this.programExternals.has(target.name.toUpperCase())
+      shared !== undefined
     ) {
-      this.emit(`${indent}${target.name}->write(${source});`);
+      this.emit(`${indent}${shared.ptr}->write(${source});`);
       return;
     }
     this.emit(`${indent}${this.generateExpression(target)} = ${source};`);

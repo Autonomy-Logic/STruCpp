@@ -84,7 +84,7 @@ const SCREEN_WITH_METHOD = SCREEN;
 const PRINT = `std::printf("%d %d %s %g %d %d %d %d %d\\n",
     (int)P.SPEED.get(), (int)P.RUN.get(), P.NAME.c_str(), (double)P.LEVELS[2].get(),
     (int)P.POS.Y.get(), (int)P.FLAGS.get(), (int)P.CYCLES.get(), (int)strucpp::GCOUNT.value.get(),
-    (int)strucpp::GVL.OUTPUT1.get());`;
+    (int)strucpp::GVL.value.OUTPUT1.get());`;
 
 /** C++ that names the PLC unit's variable for a canonical path. */
 function cppOf(entry: InstancePathEntry): string {
@@ -98,7 +98,7 @@ function cppOf(entry: InstancePathEntry): string {
   if (entry.path.startsWith("CONFIG0.")) {
     return `strucpp::${parts[1]}.value${access(parts.slice(2))}`;
   }
-  return `strucpp::${parts[0]}${access(parts.slice(1))}`;
+  return `strucpp::${parts[0]}.value${access(parts.slice(1))}`;
 }
 
 /** Host definitions of `external_variable` / `external_store` for the paths the HMI unit uses. */

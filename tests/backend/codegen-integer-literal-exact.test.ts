@@ -76,8 +76,10 @@ describe("64-bit integer literals keep every digit", () => {
         g := g;
       END_PROGRAM
     `);
-    expect(header).toContain("IEC_LINT G = 9007199254740993;");
-    expect(header).toContain("IEC_ULINT U = 18446744073709551615ULL;");
+    expect(header).toContain("inline GlobalVar<IEC_LINT> G{9007199254740993};");
+    expect(header).toContain(
+      "inline GlobalVar<IEC_ULINT> U{18446744073709551615ULL};",
+    );
   });
 
   it("keeps a STRUCT element default exact", () => {
