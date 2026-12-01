@@ -2,7 +2,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    globalSetup: ["./scripts/rebuild-libs.mjs"],
+    globalSetup: ["./vitest.global-setup.ts"],
     globals: true,
     environment: "node",
     // The forks pool loses the last onTaskUpdate under coverage and the run exits 1.
