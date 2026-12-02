@@ -910,66 +910,31 @@ function assignChunkHeaders(
   return errors;
 }
 
-/** Type, base and interface names a native block's manifest entry refers to, upper case. */
-function namesReferencedByEntry(fb: LibraryFBEntry): Set<string> {
-  const out = new Set<string>();
-  const addType = (t: { type: string; elementTypeName?: string }): void => {
-    out.add(t.type.toUpperCase());
-    if (t.elementTypeName !== undefined)
-      out.add(t.elementTypeName.toUpperCase());
-  };
-  for (const v of [
-    ...fb.inputs,
-    ...fb.outputs,
-    ...fb.inouts,
-    ...(fb.locals ?? []),
-  ])
-    addType(v);
-  if (fb.extends !== undefined) out.add(fb.extends.toUpperCase());
-  for (const i of fb.implements ?? []) out.add(i.toUpperCase());
-  return out;
-}
-
 /**
- * The libraries the chunks and native blocks reference, at the version compiled against, in the order the archives
- * were given.
+ * The list an archive records in `dependencies`: each library once, by its first entry, without the library itself.
+ *
+ * @throws TypeError when an entry has an empty name or version.
  */
-function libraryDependencies(
-  chunks: readonly LibraryChunk[],
-  nativeBlocks: readonly LibraryFBEntry[],
-  libraryName: string,
-  dependencies: readonly StlibArchive[],
+function archiveDependencies(
+  libraries: ReadonlyArray<LibraryDependency>,
+  ownName: string,
 ): LibraryDependency[] {
-  const used = new Set<string>();
-  for (const chunk of chunks)
-    for (const dep of chunk.deps)
-      if (dep.library !== libraryName) used.add(dep.library);
-  if (nativeBlocks.length > 0) {
-    const owner = new Map<string, string>();
-    for (const archive of dependencies) {
-      const m = archive.manifest;
-      for (const e of [
-        ...m.functionBlocks,
-        ...m.types,
-        ...(m.interfaces ?? []),
-      ]) {
-        if (!owner.has(e.name.toUpperCase()))
-          owner.set(e.name.toUpperCase(), m.name);
-      }
-    }
-    for (const fb of nativeBlocks) {
-      for (const name of namesReferencedByEntry(fb)) {
-        const lib = owner.get(name);
-        if (lib !== undefined && lib !== libraryName) used.add(lib);
-      }
-    }
-  }
   const out: LibraryDependency[] = [];
-  for (const archive of dependencies) {
-    const name = archive.manifest.name;
-    if (!used.has(name) || out.some((d) => d.name === name)) continue;
-    out.push({ name, version: archive.manifest.version });
-  }
+  libraries.forEach((library, index) => {
+    if (library.name.trim() === "") {
+      throw new TypeError(
+        `declaredDependencies entry ${index} has an empty name: name the library.`,
+      );
+    }
+    if (library.version.trim() === "") {
+      throw new TypeError(
+        `declaredDependencies entry ${JSON.stringify(library.name)} has an empty version: name the version it depends on.`,
+      );
+    }
+    if (library.name === ownName || out.some((d) => d.name === library.name))
+      return;
+    out.push({ name: library.name, version: library.version });
+  });
   return out;
 }
 
@@ -1050,12 +1015,6 @@ export function compileLibrary(
       headerCode: "",
       cppCode: "",
       chunks: [],
-      dependencies: libraryDependencies(
-        [],
-        nativeEntries.functionBlocks,
-        options.name,
-        options.dependencies ?? [],
-      ),
       errors: [],
     };
   }
@@ -1304,12 +1263,6 @@ export function compileLibrary(
     headerCode: cleanHeader,
     cppCode: cleanCpp,
     chunks,
-    dependencies: libraryDependencies(
-      chunks,
-      nativeEntries.functionBlocks,
-      options.name,
-      options.dependencies ?? [],
-    ),
     errors: [],
   };
 }
@@ -1346,8 +1299,13 @@ export function compileStlib(
      * `{attribute 'headers' := '<a.h>'}`.
      */
     headers?: Array<string | HeaderRequirement>;
-    /** Library archives this library depends on */
+    /** Library archives the sources compile against, for symbol resolution. */
     dependencies?: StlibArchive[];
+    /**
+     * Libraries this library declares it depends on, written to `archive.dependencies` in order, each name once (first
+     * entry wins), the library's own name left out. Defaults to the name and version of every archive in `dependencies`.
+     */
+    declaredDependencies?: LibraryDependency[];
     /** Global constants available during compilation (e.g., STRING_LENGTH) */
     globalConstants?: Record<string, number>;
   },
@@ -1370,6 +1328,14 @@ export function compileStlib(
   for (const header of headers)
     if (header.version !== undefined)
       headerVersions[header.name] = header.version;
+  const dependencies = archiveDependencies(
+    options.declaredDependencies ??
+      (options.dependencies ?? []).map((archive) => ({
+        name: archive.manifest.name,
+        version: archive.manifest.version,
+      })),
+    options.name,
+  );
   const libResult = compileLibrary(sources, options);
   if (options.builtin) {
     libResult.manifest.isBuiltin = true;
@@ -1404,7 +1370,7 @@ export function compileStlib(
     formatVersion: 1,
     manifest,
     chunks: libResult.chunks ?? [],
-    dependencies: libResult.dependencies ?? [],
+    dependencies,
   };
   // `noSource` is closed-source distribution: drop the ST, whose symbols are
   // already compiled into `chunks` and usable without it.

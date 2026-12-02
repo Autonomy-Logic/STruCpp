@@ -6,7 +6,7 @@
  * A library chunk can need two things a build must supply:
  *
  *   - other libraries: its `deps` edges into another archive. `StlibArchive.dependencies` records each library the
- *     archive's chunks use, at the version it was compiled against.
+ *     archive declares it depends on, at the version it depends on.
  *   - headers the build environment provides: a C API its `{external}` code calls, listed in `manifest.headers`. This
  *     is the mechanism the runtime itself uses (`TIME()` is `iec_std_lib.hpp`, which every build has); a library
  *     header is the same thing for an API only some builds have. `LibraryChunk.headers` records which of them each

@@ -461,7 +461,7 @@ export interface LibraryRequirement {
   version: string;
 }
 
-/** A library archive this library was compiled against and uses: its name and version. */
+/** A library this library declares it depends on: its name and version. */
 export type LibraryDependency = LibraryRequirement;
 
 /**
@@ -490,8 +490,6 @@ export interface LibraryCompileResult {
    *  incrementally. When non-empty, concatenating chunks in array
    *  order reproduces `headerCode` / `cppCode`. */
   chunks?: LibraryChunk[];
-  /** Direct dependencies the library's code uses (see `StlibArchive.dependencies`). Set on success. */
-  dependencies?: LibraryDependency[];
   /** Compilation errors */
   errors: Array<{ message: string; file?: string; line?: number }>;
 }
@@ -536,9 +534,10 @@ export interface StlibArchive {
   /** Global constants required by this library (e.g., STRING_LENGTH, LIST_LENGTH) */
   globalConstants?: Record<string, number>;
   /**
-   * Direct dependencies: every library whose symbols this library's chunks reference, at the version it was compiled
-   * against. Consumers resolve them transitively through the chunks' `deps`. Empty in archives that need no other
-   * library, and in archives built before dependencies were recorded.
+   * Direct dependencies, as declared by the library's builder (`compileStlib`'s `declaredDependencies`, by default
+   * every archive it compiled against), each with the version it depends on. Consumers resolve them transitively
+   * through the chunks' `deps`. Empty in archives that need no other library, and in archives built before
+   * dependencies were recorded.
    */
   dependencies: LibraryDependency[];
 }
