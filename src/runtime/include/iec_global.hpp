@@ -36,7 +36,10 @@
  *     different tasks all survive because they mutate the one shared object.
  *     A call on an FB instance holds the lock while the block's body runs, so
  *     the globals that body reaches are locked inside it; the compiler rejects
- *     calls that could lock two globals in opposite orders.
+ *     calls that could lock two globals in opposite orders. The mutex uses
+ *     priority inheritance where the platform supports it (GlobalMutex), so a
+ *     long FB call by a low-priority task cannot hold a higher one past its
+ *     period while a middle-priority task runs.
  *
  * read() returns the real IEC value type — `V` itself, i.e. `IECVar<T>`, NOT the
  * underlying `T`. That matters for deduction: the constrained std-lib templates
@@ -57,9 +60,64 @@
 
 #ifdef STRUCPP_THREADED
 #include <mutex>
+#if defined(__unix__) || defined(__APPLE__)
+#include <unistd.h>
+#endif
+#if (defined(_POSIX_THREAD_PRIO_INHERIT) && _POSIX_THREAD_PRIO_INHERIT > 0) || defined(__APPLE__)
+#include <pthread.h>
+#include <cstdlib>
+#include <system_error>
+#define STRUCPP_GLOBAL_PRIO_INHERIT 1
+#endif
 #endif
 
 namespace strucpp {
+
+#ifdef STRUCPP_THREADED
+#ifdef STRUCPP_GLOBAL_PRIO_INHERIT
+/**
+ * Mutex of a shared global. Uses PTHREAD_PRIO_INHERIT where the platform supports it, so a
+ * low-priority task holding the lock runs at the priority of the highest task waiting for it;
+ * falls back to a default pthread mutex when the protocol is rejected at run time.
+ */
+class GlobalMutex {
+   public:
+    GlobalMutex() {
+        pthread_mutexattr_t attr;
+        if (pthread_mutexattr_init(&attr) == 0) {
+            if (pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT) == 0 &&
+                pthread_mutex_init(&mtx_, &attr) == 0) {
+                inherits_ = true;
+            }
+            pthread_mutexattr_destroy(&attr);
+        }
+        if (!inherits_ && pthread_mutex_init(&mtx_, nullptr) != 0) std::abort();
+    }
+    ~GlobalMutex() { pthread_mutex_destroy(&mtx_); }
+    GlobalMutex(const GlobalMutex&) = delete;
+    GlobalMutex& operator=(const GlobalMutex&) = delete;
+
+    void lock() {
+        const int rc = pthread_mutex_lock(&mtx_);
+        if (rc != 0) throw std::system_error(rc, std::system_category(), "GlobalMutex::lock");
+    }
+    void unlock() { pthread_mutex_unlock(&mtx_); }
+    /** True when the mutex uses priority inheritance. */
+    bool inherits_priority() const { return inherits_; }
+
+   private:
+    pthread_mutex_t mtx_;
+    bool inherits_ = false;
+};
+#else
+/** Mutex of a shared global on a platform without priority inheritance. */
+class GlobalMutex : public std::mutex {
+   public:
+    /** True when the mutex uses priority inheritance. */
+    bool inherits_priority() const { return false; }
+};
+#endif
+#endif
 
 template <typename V>
 class GlobalVar {
@@ -92,7 +150,7 @@ class GlobalVar {
      *  lock acquisition, same hold duration. */
     V read() const {
 #ifdef STRUCPP_THREADED
-        std::lock_guard<std::mutex> lg(mtx_);
+        std::lock_guard<GlobalMutex> lg(mtx_);
 #endif
         return value;
     }
@@ -101,7 +159,7 @@ class GlobalVar {
     template <typename T>
     void write(T v) {
 #ifdef STRUCPP_THREADED
-        std::lock_guard<std::mutex> lg(mtx_);
+        std::lock_guard<GlobalMutex> lg(mtx_);
 #endif
         value.set(v);
     }
@@ -113,14 +171,14 @@ class GlobalVar {
     template <typename F>
     auto with_lock(F&& f) -> decltype(f(static_cast<V*>(nullptr))) {
 #ifdef STRUCPP_THREADED
-        std::lock_guard<std::mutex> lg(mtx_);
+        std::lock_guard<GlobalMutex> lg(mtx_);
 #endif
         return f(&value);
     }
 
 #ifdef STRUCPP_THREADED
    private:
-    mutable std::mutex mtx_;
+    mutable GlobalMutex mtx_;
 #endif
 };
 

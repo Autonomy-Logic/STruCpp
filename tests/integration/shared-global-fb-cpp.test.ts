@@ -283,6 +283,23 @@ ${
     }
   }
 
+  it("locks shared globals with a priority-inheritance mutex on POSIX platforms", () => {
+    const output = build(
+      "prio-inherit",
+      accProgram("configuration", "g_acc(n := 1);"),
+      `#include "generated.hpp"
+#include <iostream>
+int main() {
+    strucpp::GlobalMutex m;
+    std::cout << m.inherits_priority() << std::endl;
+    return 0;
+}
+`,
+      true,
+    );
+    expect(output).toBe(process.platform === "win32" ? "0" : "1");
+  });
+
   it("builds a global FB instance that is only declared, or only accessed through members", () => {
     for (const body of ["", "g_acc.n := 5;\n  seen := g_acc.total;"]) {
       const output = build(
