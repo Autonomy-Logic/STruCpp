@@ -37,9 +37,7 @@
  *     A call on an FB instance holds the lock while the block's body runs, so
  *     the globals that body reaches are locked inside it; the compiler rejects
  *     calls that could lock two globals in opposite orders. The mutex uses
- *     priority inheritance where the platform supports it (GlobalMutex), so a
- *     long FB call by a low-priority task cannot hold a higher one past its
- *     period while a middle-priority task runs.
+ *     priority inheritance where the platform supports it (GlobalMutex).
  *
  * read() returns the real IEC value type — `V` itself, i.e. `IECVar<T>`, NOT the
  * underlying `T`. That matters for deduction: the constrained std-lib templates

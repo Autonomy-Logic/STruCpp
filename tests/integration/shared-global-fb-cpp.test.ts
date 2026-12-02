@@ -300,6 +300,42 @@ int main() {
     expect(output).toBe(process.platform === "win32" ? "0" : "1");
   });
 
+  it("copies a VAR_IN_OUT back after a locked call and binds a located top-level global to the I/O image", () => {
+    const output = build(
+      "inout-located",
+      `
+FUNCTION_BLOCK bump
+  VAR_IN_OUT x : DINT; END_VAR
+  x := x + 1;
+END_FUNCTION_BLOCK
+VAR_GLOBAL g_b : bump; g_out AT %QX0.1 : BOOL; END_VAR
+PROGRAM main
+  VAR v : DINT; END_VAR
+  g_b(x := v);
+  g_out := v > 1;
+END_PROGRAM
+CONFIGURATION config0
+${TASK}
+END_CONFIGURATION
+`,
+      `#include "generated.hpp"
+#include <iostream>
+int main() {
+    using namespace strucpp;
+    Configuration_CONFIG0 cfg;
+    Program_MAIN p;
+    for (int i = 0; i < 3; ++i) p.run();
+    std::cout << p.V.get() << " " << G_B.value.X.get() << " " << G_OUT.value.get() << " "
+              << (locatedVars[0].pointer == G_OUT.value.raw_ptr()) << " "
+              << locatedGlobalsCount << " " << (locatedGlobals[0] == G_OUT.value.raw_ptr()) << std::endl;
+    return 0;
+}
+`,
+      true,
+    );
+    expect(output).toBe("3 3 1 1 1 1");
+  });
+
   it("builds a global FB instance that is only declared, or only accessed through members", () => {
     for (const body of ["", "g_acc.n := 5;\n  seen := g_acc.total;"]) {
       const output = build(

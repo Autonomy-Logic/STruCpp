@@ -226,8 +226,6 @@ export function checkSharedGlobalLockOrder(
     return facts;
   };
 
-  // Facts per callable POU (function blocks with their lineage's members, methods and properties; functions), and
-  // per body that can make a locking call (every program, function and function block).
   const pouFacts = new Map<string, BodyFacts>();
   const allFacts: BodyFacts[] = [];
   for (const fb of ast.functionBlocks) {
@@ -268,7 +266,6 @@ export function checkSharedGlobalLockOrder(
     allFacts.push(bodyFacts(prog.varBlocks, [prog.body]));
   }
 
-  // Shared globals each POU reaches, its callees' included.
   const reach = new Map<string, Set<string>>();
   const reachOf = (pou: string): Set<string> => {
     const known = reach.get(pou);
@@ -301,7 +298,6 @@ export function checkSharedGlobalLockOrder(
   };
   const display = (upper: string): string => shared.get(upper)?.name ?? upper;
 
-  // Lock graph: holding A, the call locks B. One call site per edge, for the report.
   const edges = new Map<string, Map<string, ASTNode>>();
   for (const facts of allFacts) {
     for (const call of facts.lockingCalls) {
@@ -325,7 +321,6 @@ export function checkSharedGlobalLockOrder(
     }
   }
 
-  // A cycle among distinct globals: two tasks can each hold one lock and wait for the other.
   const reported = new Set<string>();
   for (const [from, out] of edges) {
     for (const [to, node] of out) {

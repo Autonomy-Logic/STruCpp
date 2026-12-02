@@ -6,11 +6,8 @@
  * configuration global through a `GlobalVar<V>*` member; every POU reaches a
  * file-level global through the file-scope object itself, by name.
  *
- * VAR_EXTERNAL resolution used to consider only configuration globals, so
- * declaring a file-level global via VAR_EXTERNAL — which IEC 61131-3 not only
- * allows but expects — failed with "no matching VAR_GLOBAL declaration". For a
- * file-level global the declaration must validate, and it must NOT add a
- * pointer member, which would shadow the very global being referenced.
+ * A VAR_EXTERNAL declaration of a file-level global validates and adds no
+ * pointer member.
  */
 
 import { describe, it, expect } from "vitest";
