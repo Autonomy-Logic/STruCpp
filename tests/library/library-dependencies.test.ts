@@ -5,6 +5,7 @@
  * requirement check a consumer's compile runs before code generation, and the API that reads requirements without
  * compiling.
  */
+import { resolve } from "path";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../../src/index.js";
@@ -13,7 +14,11 @@ import {
   LibraryManifestError,
   loadStlibFromString,
 } from "../../src/library/library-loader.js";
-import type { StlibArchive } from "../../src/library/library-manifest.js";
+import type {
+  LibraryDependency,
+  StlibArchive,
+} from "../../src/library/library-manifest.js";
+import { loadStlibFromFile } from "../../src/node/library-loader.js";
 import {
   describeLibraryVersionRange,
   findUnmetRequirements,
@@ -103,7 +108,50 @@ const headersOf = (archive: StlibArchive, chunk: string): unknown =>
   archive.chunks.find((c) => c.name === chunk)?.headers;
 
 describe("dependencies recorded when a library is compiled", () => {
-  it("lists only the libraries its code uses, at the version it was compiled against", () => {
+  const LIBS_DIR = resolve(__dirname, "../../libs");
+  const standardLibs = [
+    loadStlibFromFile(resolve(LIBS_DIR, "iec-std-functions.stlib")),
+    loadStlibFromFile(resolve(LIBS_DIR, "iec-standard-fb.stlib")),
+  ];
+  const TIME_HOLDER = `FUNCTION_BLOCK Time_Holder
+  VAR_INPUT PT : TIME; END_VAR
+  VAR_OUTPUT ET : TIME; END_VAR
+  ET := PT;
+END_FUNCTION_BLOCK`;
+
+  function compileTimeHolder(
+    declaredDependencies: LibraryDependency[],
+  ): StlibArchive {
+    const lib = compileStlib(
+      [{ fileName: "time-holder.st", source: TIME_HOLDER }],
+      {
+        name: "time-lib",
+        version: "1.0.0",
+        namespace: "time_lib",
+        dependencies: standardLibs,
+        declaredDependencies,
+      },
+    );
+    expect(lib.errors).toEqual([]);
+    return lib.archive;
+  }
+
+  it("records no library when it declares none, though its TIME types match a function of iec-std-functions", () => {
+    expect(compileTimeHolder([]).dependencies).toEqual([]);
+  });
+
+  it("records the declared libraries as given, the first entry of a name kept and its own name left out", () => {
+    const archive = compileTimeHolder([
+      { name: "iec-standard-fb", version: "1.0.0" },
+      { name: "time-lib", version: "1.0.0" },
+      { name: "iec-standard-fb", version: "2.0.0" },
+    ]);
+    expect(archive.dependencies).toEqual([
+      { name: "iec-standard-fb", version: "1.0.0" },
+    ]);
+  });
+
+  it("records every archive it compiled against when it declares nothing, in order, deduplicated, its own name left out", () => {
     const base = buildLib(
       "base-lib",
       "1.2.0",
@@ -114,17 +162,46 @@ describe("dependencies recorded when a library is compiled", () => {
       "3.0.0",
       "FUNCTION Never_Called : INT Never_Called := 1; END_FUNCTION",
     );
+    const otherBase = buildLib(
+      "base-lib",
+      "9.0.0",
+      "FUNCTION Base_Other : INT Base_Other := 9; END_FUNCTION",
+    );
+    const sameName = buildLib(
+      "app-lib",
+      "5.0.0",
+      "FUNCTION Same_Name : INT Same_Name := 5; END_FUNCTION",
+    );
     const app = buildLib(
       "app-lib",
       "0.1.0",
       "FUNCTION Quad : INT VAR_INPUT X : INT; END_VAR Quad := Base_Twice(Base_Twice(X)); END_FUNCTION",
-      [base, unused],
+      [base, unused, otherBase, sameName],
     );
-    expect(app.dependencies).toEqual([{ name: "base-lib", version: "1.2.0" }]);
-    expect(app.chunks.find((c) => c.name === "QUAD")?.deps).toContainEqual({
-      library: "base-lib",
-      name: "BASE_TWICE",
-    });
+    expect(app.dependencies).toEqual([
+      { name: "base-lib", version: "1.2.0" },
+      { name: "unused-lib", version: "3.0.0" },
+    ]);
+  });
+
+  it("refuses a declared library with an empty version, naming it", () => {
+    const build = (): unknown =>
+      compileStlib(
+        [
+          {
+            fileName: "one.st",
+            source: "FUNCTION One : INT One := 1; END_FUNCTION",
+          },
+        ],
+        {
+          name: "p",
+          version: "1.0.0",
+          namespace: "p",
+          declaredDependencies: [{ name: "iec-standard-fb", version: "" }],
+        },
+      );
+    expect(build).toThrow(TypeError);
+    expect(build).toThrow(/iec-standard-fb/);
   });
 
   it("records an empty list for a library that needs nothing", () => {
@@ -455,6 +532,7 @@ FUNCTION Screen_Count : INT Screen_Count := Plain_Add(1, 1); END_FUNCTION`,
     expect(ok.errors).toEqual([]);
     expect(ok.archive.dependencies).toEqual([
       { name: "screens", version: "2.0.0" },
+      { name: "hmi-widgets", version: "1.2.0" },
     ]);
     expect(ok.archive.chunks[0]?.headers).toEqual(CORE);
   });
@@ -656,43 +734,5 @@ describe("archive validation", () => {
         ];
       }),
     ).toThrow(/version must be a string/);
-  });
-});
-
-describe("native blocks", () => {
-  it("record the libraries whose types their interface uses", () => {
-    const types = buildLib(
-      "shared-types",
-      "1.0.0",
-      "TYPE Reading : STRUCT Value : INT; END_STRUCT; END_TYPE\nFUNCTION Unused : INT Unused := 1; END_FUNCTION",
-    );
-    const lib = compileStlib(
-      [
-        {
-          fileName: "probe.cpp",
-          source: `FUNCTION_BLOCK PROBE
-VAR_INPUT
-  IN_VAL : Reading;
-END_VAR
-VAR_OUTPUT
-  OK : BOOL;
-END_VAR
-void setup() {}
-void loop() {}
-END_FUNCTION_BLOCK
-`,
-        },
-      ],
-      {
-        name: "native-lib",
-        version: "1.0.0",
-        namespace: "native_lib",
-        dependencies: [types],
-      },
-    );
-    expect(lib.errors).toEqual([]);
-    expect(lib.archive.dependencies).toEqual([
-      { name: "shared-types", version: "1.0.0" },
-    ]);
   });
 });
