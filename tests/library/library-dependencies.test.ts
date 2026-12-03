@@ -14,10 +14,7 @@ import {
   LibraryManifestError,
   loadStlibFromString,
 } from "../../src/library/library-loader.js";
-import type {
-  LibraryDependency,
-  StlibArchive,
-} from "../../src/library/library-manifest.js";
+import type { StlibArchive } from "../../src/library/library-manifest.js";
 import { loadStlibFromFile } from "../../src/node/library-loader.js";
 import {
   describeLibraryVersionRange,
@@ -119,39 +116,24 @@ describe("dependencies recorded when a library is compiled", () => {
   ET := PT;
 END_FUNCTION_BLOCK`;
 
-  function compileTimeHolder(
-    declaredDependencies: LibraryDependency[],
-  ): StlibArchive {
+  it("declares exactly the archives it compiles against: TIME types add no library", () => {
+    const standardFb = standardLibs[1];
     const lib = compileStlib(
       [{ fileName: "time-holder.st", source: TIME_HOLDER }],
       {
         name: "time-lib",
         version: "1.0.0",
         namespace: "time_lib",
-        dependencies: standardLibs,
-        declaredDependencies,
+        dependencies: [standardFb],
       },
     );
     expect(lib.errors).toEqual([]);
-    return lib.archive;
-  }
-
-  it("records no library when it declares none, though its TIME types match a function of iec-std-functions", () => {
-    expect(compileTimeHolder([]).dependencies).toEqual([]);
-  });
-
-  it("records the declared libraries as given, the first entry of a name kept and its own name left out", () => {
-    const archive = compileTimeHolder([
-      { name: "iec-standard-fb", version: "1.0.0" },
-      { name: "time-lib", version: "1.0.0" },
-      { name: "iec-standard-fb", version: "2.0.0" },
-    ]);
-    expect(archive.dependencies).toEqual([
-      { name: "iec-standard-fb", version: "1.0.0" },
+    expect(lib.archive.dependencies).toEqual([
+      { name: "iec-standard-fb", version: standardFb.manifest.version },
     ]);
   });
 
-  it("records every archive it compiled against when it declares nothing, in order, deduplicated, its own name left out", () => {
+  it("records every archive it compiled against, in order, deduplicated, its own name left out, used or not", () => {
     const base = buildLib(
       "base-lib",
       "1.2.0",
@@ -182,26 +164,6 @@ END_FUNCTION_BLOCK`;
       { name: "base-lib", version: "1.2.0" },
       { name: "unused-lib", version: "3.0.0" },
     ]);
-  });
-
-  it("refuses a declared library with an empty version, naming it", () => {
-    const build = (): unknown =>
-      compileStlib(
-        [
-          {
-            fileName: "one.st",
-            source: "FUNCTION One : INT One := 1; END_FUNCTION",
-          },
-        ],
-        {
-          name: "p",
-          version: "1.0.0",
-          namespace: "p",
-          declaredDependencies: [{ name: "iec-standard-fb", version: "" }],
-        },
-      );
-    expect(build).toThrow(TypeError);
-    expect(build).toThrow(/iec-standard-fb/);
   });
 
   it("records an empty list for a library that needs nothing", () => {

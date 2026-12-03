@@ -910,31 +910,17 @@ function assignChunkHeaders(
   return errors;
 }
 
-/**
- * The list an archive records in `dependencies`: each library once, by its first entry, without the library itself.
- *
- * @throws TypeError when an entry has an empty name or version.
- */
+/** The libraries an archive declares: every archive it compiled against, each name once, without the library itself. */
 function archiveDependencies(
-  libraries: ReadonlyArray<LibraryDependency>,
+  archives: readonly StlibArchive[],
   ownName: string,
 ): LibraryDependency[] {
   const out: LibraryDependency[] = [];
-  libraries.forEach((library, index) => {
-    if (library.name.trim() === "") {
-      throw new TypeError(
-        `declaredDependencies entry ${index} has an empty name: name the library.`,
-      );
-    }
-    if (library.version.trim() === "") {
-      throw new TypeError(
-        `declaredDependencies entry ${JSON.stringify(library.name)} has an empty version: name the version it depends on.`,
-      );
-    }
-    if (library.name === ownName || out.some((d) => d.name === library.name))
-      return;
-    out.push({ name: library.name, version: library.version });
-  });
+  for (const { manifest } of archives) {
+    if (manifest.name === ownName || out.some((d) => d.name === manifest.name))
+      continue;
+    out.push({ name: manifest.name, version: manifest.version });
+  }
   return out;
 }
 
@@ -1299,13 +1285,8 @@ export function compileStlib(
      * `{attribute 'headers' := '<a.h>'}`.
      */
     headers?: Array<string | HeaderRequirement>;
-    /** Library archives the sources compile against, for symbol resolution. */
+    /** Library archives this library depends on: the sources compile against them and the archive declares them. */
     dependencies?: StlibArchive[];
-    /**
-     * Libraries this library declares it depends on, written to `archive.dependencies` in order, each name once (first
-     * entry wins), the library's own name left out. Defaults to the name and version of every archive in `dependencies`.
-     */
-    declaredDependencies?: LibraryDependency[];
     /** Global constants available during compilation (e.g., STRING_LENGTH) */
     globalConstants?: Record<string, number>;
   },
@@ -1329,11 +1310,7 @@ export function compileStlib(
     if (header.version !== undefined)
       headerVersions[header.name] = header.version;
   const dependencies = archiveDependencies(
-    options.declaredDependencies ??
-      (options.dependencies ?? []).map((archive) => ({
-        name: archive.manifest.name,
-        version: archive.manifest.version,
-      })),
+    options.dependencies ?? [],
     options.name,
   );
   const libResult = compileLibrary(sources, options);

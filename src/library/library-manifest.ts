@@ -534,10 +534,9 @@ export interface StlibArchive {
   /** Global constants required by this library (e.g., STRING_LENGTH, LIST_LENGTH) */
   globalConstants?: Record<string, number>;
   /**
-   * Direct dependencies, as declared by the library's builder (`compileStlib`'s `declaredDependencies`, by default
-   * every archive it compiled against), each with the version it depends on. Consumers resolve them transitively
-   * through the chunks' `deps`. Empty in archives that need no other library, and in archives built before
-   * dependencies were recorded.
+   * Direct dependencies, as declared by the library's builder: every archive passed to `compileStlib` in
+   * `dependencies`, at its version. Consumers resolve them transitively through the chunks' `deps`. Empty in archives
+   * that declare no other library, and in archives built before dependencies were recorded.
    */
   dependencies: LibraryDependency[];
 }
