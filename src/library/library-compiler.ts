@@ -910,18 +910,27 @@ function assignChunkHeaders(
   return errors;
 }
 
-/** The libraries an archive declares: every archive it compiled against, each name once, without the library itself. */
+/** The libraries an archive declares, one per archive it compiles against; a repeated name or its own name is an error. */
 function archiveDependencies(
   archives: readonly StlibArchive[],
   ownName: string,
-): LibraryDependency[] {
-  const out: LibraryDependency[] = [];
+): { dependencies: LibraryDependency[]; errors: StlibCompileResult["errors"] } {
+  const dependencies: LibraryDependency[] = [];
+  const errors: StlibCompileResult["errors"] = [];
   for (const { manifest } of archives) {
-    if (manifest.name === ownName || out.some((d) => d.name === manifest.name))
-      continue;
-    out.push({ name: manifest.name, version: manifest.version });
+    if (manifest.name === ownName) {
+      errors.push({
+        message: `Library "${ownName}" cannot depend on a library of its own name.`,
+      });
+    } else if (dependencies.some((d) => d.name === manifest.name)) {
+      errors.push({
+        message: `Library "${manifest.name}" is given more than once as a dependency.`,
+      });
+    } else {
+      dependencies.push({ name: manifest.name, version: manifest.version });
+    }
   }
-  return out;
+  return { dependencies, errors };
 }
 
 export function compileLibrary(
@@ -1309,10 +1318,32 @@ export function compileStlib(
   for (const header of headers)
     if (header.version !== undefined)
       headerVersions[header.name] = header.version;
-  const dependencies = archiveDependencies(
+  const { dependencies, errors: dependencyErrors } = archiveDependencies(
     options.dependencies ?? [],
     options.name,
   );
+  if (dependencyErrors.length > 0) {
+    return {
+      success: false,
+      archive: {
+        formatVersion: 1,
+        manifest: {
+          name: options.name,
+          version: options.version,
+          namespace: options.namespace,
+          functions: [],
+          functionBlocks: [],
+          types: [],
+          headers: [],
+          isBuiltin: false,
+          sourceFiles: [],
+        },
+        chunks: [],
+        dependencies: [],
+      },
+      errors: dependencyErrors,
+    };
+  }
   const libResult = compileLibrary(sources, options);
   if (options.builtin) {
     libResult.manifest.isBuiltin = true;

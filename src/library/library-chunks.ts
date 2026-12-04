@@ -109,6 +109,13 @@ export function extractChunkSlices(
   return { slices, stripped: strippedLines.join(lineEnding) };
 }
 
+/** Owning library of each symbol, by kind: types, interfaces and FBs; functions; globals. */
+interface SymbolOwnership {
+  types: Map<string, string>;
+  functions: Map<string, string>;
+  globals: Map<string, string>;
+}
+
 /**
  * Build a symbol-name → owning-library map from the archive's own AST
  * plus the manifest of each declared dependency. The map drives dep
@@ -121,45 +128,46 @@ function buildSymbolOwnership(
   ast: CompilationUnit,
   ownLibraryName: string,
   dependencies: StlibArchive[],
-): Map<string, string> {
-  const ownership = new Map<string, string>();
+): SymbolOwnership {
+  const ownership: SymbolOwnership = {
+    types: new Map(),
+    functions: new Map(),
+    globals: new Map(),
+  };
 
   // Own AST: every top-level decl is owned by this library
   for (const t of ast.types)
-    ownership.set(t.name.toUpperCase(), ownLibraryName);
+    ownership.types.set(t.name.toUpperCase(), ownLibraryName);
   for (const i of ast.interfaces)
     if (i.library === undefined)
-      ownership.set(i.name.toUpperCase(), ownLibraryName);
+      ownership.types.set(i.name.toUpperCase(), ownLibraryName);
   for (const fb of ast.functionBlocks)
-    ownership.set(fb.name.toUpperCase(), ownLibraryName);
+    ownership.types.set(fb.name.toUpperCase(), ownLibraryName);
   for (const fn of ast.functions)
-    ownership.set(fn.name.toUpperCase(), ownLibraryName);
+    ownership.functions.set(fn.name.toUpperCase(), ownLibraryName);
   for (const block of ast.globalVarBlocks) {
     for (const decl of block.declarations) {
       for (const name of decl.names) {
-        ownership.set(name.toUpperCase(), ownLibraryName);
+        ownership.globals.set(name.toUpperCase(), ownLibraryName);
       }
     }
   }
 
   // Programs (rare in libraries but defensive — they're emitted as `Program_<NAME>`)
   for (const p of ast.programs) {
-    ownership.set(`PROGRAM_${p.name.toUpperCase()}`, ownLibraryName);
+    ownership.types.set(`PROGRAM_${p.name.toUpperCase()}`, ownLibraryName);
   }
 
   // Dependencies: every exported symbol from each declared dep
   for (const dep of dependencies) {
     const depName = dep.manifest.name;
     populateManifestSymbols(dep.manifest, depName, ownership);
-    // Inline globals declared by a dependency live in its chunks.
-    // Phase 4+ will read these from `chunks`; for now we don't see
-    // them in the manifest, so cross-library global references stay
-    // unresolved (they show up as no dep edge — harmless: the
-    // consumer's symbol→chunk index covers the gap from chunk names).
-    if (dep.chunks) {
-      for (const chunk of dep.chunks) {
-        ownership.set(chunk.name.toUpperCase(), depName);
-      }
+    for (const chunk of dep.chunks ?? []) {
+      const upper = chunk.name.toUpperCase();
+      if (chunk.kind === "function") ownership.functions.set(upper, depName);
+      else if (chunk.kind === "inlineGlobal")
+        ownership.globals.set(upper, depName);
+      else ownership.types.set(upper, depName);
     }
   }
 
@@ -169,16 +177,16 @@ function buildSymbolOwnership(
 function populateManifestSymbols(
   manifest: LibraryManifest,
   libraryName: string,
-  ownership: Map<string, string>,
+  ownership: SymbolOwnership,
 ): void {
   for (const fn of manifest.functions) {
-    ownership.set(fn.name.toUpperCase(), libraryName);
+    ownership.functions.set(fn.name.toUpperCase(), libraryName);
   }
   for (const fb of manifest.functionBlocks) {
-    ownership.set(fb.name.toUpperCase(), libraryName);
+    ownership.types.set(fb.name.toUpperCase(), libraryName);
   }
   for (const t of manifest.types) {
-    ownership.set(t.name.toUpperCase(), libraryName);
+    ownership.types.set(t.name.toUpperCase(), libraryName);
   }
 }
 
@@ -197,9 +205,10 @@ function populateManifestSymbols(
  *     inheritance and interface implementation
  *   - `InterfaceDeclaration.extends` — interface inheritance
  */
-/** Names a chunk's code mentions: `names` for calls, types and bases; `variables` for variable expressions. */
+/** Names a chunk's code mentions, by kind: type uses and bases, calls, variables, and the variables it declares. */
 interface ReferencedNames {
-  names: Set<string>;
+  types: Set<string>;
+  calls: Set<string>;
   variables: Set<string>;
   declared: Set<string>;
 }
@@ -208,7 +217,7 @@ function collectReferencedNames(node: ASTNode, out: ReferencedNames): void {
   walkAST(node, (n) => {
     switch (n.kind) {
       case "FunctionCallExpression":
-        out.names.add(
+        out.calls.add(
           (n as unknown as { functionName: string }).functionName.toUpperCase(),
         );
         break;
@@ -218,11 +227,14 @@ function collectReferencedNames(node: ASTNode, out: ReferencedNames): void {
         // name doesn't need its own dep (methods live with the FB).
         break;
       }
-      case "VariableExpression":
-        out.variables.add(
-          (n as unknown as { name: string }).name.toUpperCase(),
+      case "VariableExpression": {
+        const ve = n as unknown as { name: string; typedLiteral?: true };
+        // `E_State#Idle` names its enumeration type.
+        (ve.typedLiteral ? out.types : out.variables).add(
+          ve.name.toUpperCase(),
         );
         break;
+      }
       case "VarBlock": {
         // VAR_EXTERNAL names a global declared elsewhere: still a reference.
         const block = n as unknown as VarBlock;
@@ -235,18 +247,18 @@ function collectReferencedNames(node: ASTNode, out: ReferencedNames): void {
       }
       case "TypeReference": {
         const tr = n as unknown as { name: string; elementTypeName?: string };
-        out.names.add(tr.name.toUpperCase());
+        out.types.add(tr.name.toUpperCase());
         if (tr.elementTypeName) {
-          out.names.add(tr.elementTypeName.toUpperCase());
+          out.types.add(tr.elementTypeName.toUpperCase());
         }
         break;
       }
       case "FunctionBlockDeclaration": {
         const fbd = n as unknown as { extends?: string; implements?: string[] };
-        if (fbd.extends) out.names.add(fbd.extends.toUpperCase());
+        if (fbd.extends) out.types.add(fbd.extends.toUpperCase());
         if (fbd.implements) {
           for (const iface of fbd.implements) {
-            out.names.add(iface.toUpperCase());
+            out.types.add(iface.toUpperCase());
           }
         }
         break;
@@ -255,7 +267,7 @@ function collectReferencedNames(node: ASTNode, out: ReferencedNames): void {
         const id = n as unknown as { extends?: string[] };
         if (id.extends) {
           for (const base of id.extends) {
-            out.names.add(base.toUpperCase());
+            out.types.add(base.toUpperCase());
           }
         }
         break;
@@ -273,10 +285,11 @@ function computeChunkDeps(
   kind: ChunkKind,
   name: string,
   ast: CompilationUnit,
-  ownership: Map<string, string>,
+  ownership: SymbolOwnership,
 ): LibraryChunkDep[] {
   const found: ReferencedNames = {
-    names: new Set(),
+    types: new Set(),
+    calls: new Set(),
     variables: new Set(),
     declared: new Set(),
   };
@@ -328,26 +341,26 @@ function computeChunkDeps(
     }
   }
 
-  // A variable the chunk declares itself is not a library reference, whatever library also uses its name.
-  const referenced = new Set(found.names);
-  for (const variable of found.variables) {
-    if (!found.declared.has(variable)) referenced.add(variable);
-  }
-
-  // A chunk never depends on itself
-  referenced.delete(name.toUpperCase());
-
-  // Map referenced names → (library, name) deps.  Names with no known
-  // owner are intentionally dropped: they're either compiler built-ins,
-  // helper functions the codegen injects (which always link), or
-  // user-defined names that don't exist in any library (an error the
-  // semantic phase already caught).
+  // Each reference resolves only to a symbol of its own kind; a name the chunk declares is never a global or a call.
+  const self = name.toUpperCase();
   const deps: LibraryChunkDep[] = [];
-  for (const refName of referenced) {
-    const owner = ownership.get(refName);
-    if (!owner) continue;
-    deps.push({ library: owner, name: refName });
-  }
+  const seen = new Set<string>();
+  const resolve = (refs: Set<string>, owners: Map<string, string>): void => {
+    for (const refName of refs) {
+      if (refName === self) continue;
+      const owner = owners.get(refName);
+      if (!owner) continue;
+      const key = `${owner}\u0000${refName}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      deps.push({ library: owner, name: refName });
+    }
+  };
+  const undeclared = (refs: Set<string>): Set<string> =>
+    new Set([...refs].filter((ref) => !found.declared.has(ref)));
+  resolve(found.types, ownership.types);
+  resolve(undeclared(found.calls), ownership.functions);
+  resolve(undeclared(found.variables), ownership.globals);
   // Stable ordering so two builds of the same library produce
   // byte-identical archives.
   deps.sort((a, b) => {

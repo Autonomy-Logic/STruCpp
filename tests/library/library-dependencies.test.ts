@@ -116,24 +116,33 @@ describe("dependencies recorded when a library is compiled", () => {
   ET := PT;
 END_FUNCTION_BLOCK`;
 
-  it("declares exactly the archives it compiles against: TIME types add no library", () => {
-    const standardFb = standardLibs[1];
+  it("records no dependency on a library for a TIME type, though that library has a TIME function", () => {
+    const [stdFunctions, standardFb] = standardLibs;
+    expect(
+      stdFunctions.manifest.functions.some(
+        (f) => f.name.toUpperCase() === "TIME",
+      ),
+    ).toBe(true);
     const lib = compileStlib(
       [{ fileName: "time-holder.st", source: TIME_HOLDER }],
       {
         name: "time-lib",
         version: "1.0.0",
         namespace: "time_lib",
-        dependencies: [standardFb],
+        dependencies: standardLibs,
       },
     );
     expect(lib.errors).toEqual([]);
     expect(lib.archive.dependencies).toEqual([
+      { name: "iec-std-functions", version: stdFunctions.manifest.version },
       { name: "iec-standard-fb", version: standardFb.manifest.version },
     ]);
+    expect(
+      lib.archive.chunks.find((c) => c.name === "TIME_HOLDER")?.deps,
+    ).toEqual([]);
   });
 
-  it("records every archive it compiled against, in order, deduplicated, its own name left out, used or not", () => {
+  it("records every archive it compiled against, in order, used or not, and the chunk's cross-library dep", () => {
     const base = buildLib(
       "base-lib",
       "1.2.0",
@@ -144,25 +153,36 @@ END_FUNCTION_BLOCK`;
       "3.0.0",
       "FUNCTION Never_Called : INT Never_Called := 1; END_FUNCTION",
     );
-    const otherBase = buildLib(
-      "base-lib",
-      "9.0.0",
-      "FUNCTION Base_Other : INT Base_Other := 9; END_FUNCTION",
-    );
-    const sameName = buildLib(
-      "app-lib",
-      "5.0.0",
-      "FUNCTION Same_Name : INT Same_Name := 5; END_FUNCTION",
-    );
     const app = buildLib(
       "app-lib",
       "0.1.0",
       "FUNCTION Quad : INT VAR_INPUT X : INT; END_VAR Quad := Base_Twice(Base_Twice(X)); END_FUNCTION",
-      [base, unused, otherBase, sameName],
+      [base, unused],
     );
     expect(app.dependencies).toEqual([
       { name: "base-lib", version: "1.2.0" },
       { name: "unused-lib", version: "3.0.0" },
+    ]);
+    expect(app.chunks.find((c) => c.name === "QUAD")?.deps).toEqual([
+      { library: "base-lib", name: "BASE_TWICE" },
+    ]);
+  });
+
+  it("refuses a dependency given twice or named like the library itself", () => {
+    const source = "FUNCTION One : INT One := 1; END_FUNCTION";
+    const base = buildLib("base-lib", "1.2.0", source);
+    const otherBase = buildLib("base-lib", "9.0.0", source);
+    const sameName = buildLib("app-lib", "5.0.0", source);
+    const lib = compileStlib([{ fileName: "app.st", source }], {
+      name: "app-lib",
+      version: "0.1.0",
+      namespace: "app_lib",
+      dependencies: [base, otherBase, sameName],
+    });
+    expect(lib.success).toBe(false);
+    expect(lib.errors.map((e) => e.message)).toEqual([
+      'Library "base-lib" is given more than once as a dependency.',
+      'Library "app-lib" cannot depend on a library of its own name.',
     ]);
   });
 

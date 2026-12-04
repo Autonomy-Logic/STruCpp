@@ -389,7 +389,7 @@ function displayNames(archive: StlibArchive): Map<string, string> {
 }
 
 /**
- * What an archive needs from a build: the libraries it was compiled against and uses, and the headers its code
+ * What an archive needs from a build: every library it was compiled against, used or not, and the headers its code
  * needs, with their API versions. Archives built before dependencies were recorded list no libraries.
  */
 export function getLibraryDependencies(archive: StlibArchive): {
