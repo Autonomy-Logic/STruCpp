@@ -254,6 +254,75 @@ describe("Library chunks", () => {
       expect(fn.deps).toContainEqual({ library: "base-lib", name: "BASEFN" });
     });
 
+    it("never records a variable the chunk declares as a dep on a library symbol of that name", () => {
+      const baseLib = compileStlib(
+        [
+          {
+            source: `
+              FUNCTION_BLOCK Fade
+                VAR_OUTPUT q : BOOL; END_VAR
+                q := TRUE;
+              END_FUNCTION_BLOCK
+              FUNCTION Fill : INT
+                VAR_INPUT x : INT; END_VAR
+                Fill := x;
+              END_FUNCTION
+              VAR_GLOBAL
+                Level : INT := 3;
+              END_VAR
+            `,
+            fileName: "base.st",
+          },
+        ],
+        { name: "base-lib", version: "1.0.0", namespace: "base_lib" },
+      );
+      expect(baseLib.success).toBe(true);
+
+      const consumer = compileLibrary(
+        [
+          {
+            source: `
+              FUNCTION_BLOCK Widget
+                VAR fade : REAL; fill : INT; level : INT; END_VAR
+                fade := 0.5;
+                fill := 2;
+                level := fill;
+              END_FUNCTION_BLOCK
+              VAR_GLOBAL
+                Cfg : INT := 1;
+              END_VAR
+              FUNCTION_BLOCK User
+                VAR f : Fade; n : INT; END_VAR
+                VAR_EXTERNAL Cfg : INT; END_VAR
+                f();
+                n := Fill(Level) + Cfg;
+              END_FUNCTION_BLOCK
+            `,
+            fileName: "consumer.st",
+          },
+        ],
+        {
+          name: "consumer-lib",
+          version: "1.0.0",
+          namespace: "consumer_lib",
+          dependencies: [baseLib.archive],
+        },
+      );
+      expect(consumer.success).toBe(true);
+
+      const widget = consumer.chunks!.find((c) => c.name === "WIDGET")!;
+      expect(widget.deps.filter((d) => d.library === "base-lib")).toEqual([]);
+      const user = consumer.chunks!.find((c) => c.name === "USER")!;
+      expect(user.deps).toEqual(
+        expect.arrayContaining([
+          { library: "base-lib", name: "FADE" },
+          { library: "base-lib", name: "FILL" },
+          { library: "base-lib", name: "LEVEL" },
+          { library: "consumer-lib", name: "CFG" },
+        ]),
+      );
+    });
+
     it("emits deterministic dep ordering across builds", () => {
       const source = `
         FUNCTION ZZZ : INT VAR_INPUT x : INT; END_VAR ZZZ := x; END_FUNCTION
