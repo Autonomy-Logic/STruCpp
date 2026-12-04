@@ -137,7 +137,7 @@ PROGRAM P VAR x : BOOL; END_VAR x := STANDSTILL; END_PROGRAM`,
       { libraries: libs },
     );
     expect(result.errors).toEqual([]);
-    expect(result.cppCode).toContain("X = STANDSTILL;");
+    expect(result.cppCode).toContain("X = (&strucpp::STANDSTILL)->read();");
   });
 
   it("resolves an unqualified member to the consumer's enumeration, not a library's", () => {

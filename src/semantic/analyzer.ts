@@ -7,6 +7,7 @@
  * Builds symbol tables, performs type checking, and validates IEC semantics.
  */
 
+import { checkSharedGlobalLockOrder } from "./shared-global-locks.js";
 import type {
   ArrayLiteralExpression,
   AssertCall,
@@ -305,6 +306,8 @@ export interface SemanticAnalysisOptions {
   externalInstancePaths?: boolean;
   /** Source files whose programs, configurations and top-level globals the host owns (all when undefined). */
   externalSources?: readonly string[];
+  /** Top-level VAR_GLOBALs stay plain storage instead of shared `GlobalVar<V>` objects (a library build). */
+  plainTopLevelGlobals?: boolean;
 }
 
 // =============================================================================
@@ -438,6 +441,11 @@ export class SemanticAnalyzer {
     // Pass 3: Semantic validation
     if (this.errors.length - typeReferenceErrors === 0) {
       this.validateSemantics(ast);
+      this.errors.push(
+        ...checkSharedGlobalLockOrder(ast, {
+          plainTopLevelGlobals: options.plainTopLevelGlobals === true,
+        }),
+      );
     }
 
     return {
