@@ -15,7 +15,7 @@
  */
 
 import { walkAST } from "../ast-utils.js";
-import type { ASTNode, CompilationUnit } from "../frontend/ast.js";
+import type { ASTNode, CompilationUnit, VarBlock } from "../frontend/ast.js";
 import type {
   LibraryChunk,
   LibraryChunkDep,
@@ -197,11 +197,18 @@ function populateManifestSymbols(
  *     inheritance and interface implementation
  *   - `InterfaceDeclaration.extends` — interface inheritance
  */
-function collectReferencedNames(node: ASTNode, out: Set<string>): void {
+/** Names a chunk's code mentions: `names` for calls, types and bases; `variables` for variable expressions. */
+interface ReferencedNames {
+  names: Set<string>;
+  variables: Set<string>;
+  declared: Set<string>;
+}
+
+function collectReferencedNames(node: ASTNode, out: ReferencedNames): void {
   walkAST(node, (n) => {
     switch (n.kind) {
       case "FunctionCallExpression":
-        out.add(
+        out.names.add(
           (n as unknown as { functionName: string }).functionName.toUpperCase(),
         );
         break;
@@ -212,22 +219,34 @@ function collectReferencedNames(node: ASTNode, out: Set<string>): void {
         break;
       }
       case "VariableExpression":
-        out.add((n as unknown as { name: string }).name.toUpperCase());
+        out.variables.add(
+          (n as unknown as { name: string }).name.toUpperCase(),
+        );
         break;
+      case "VarBlock": {
+        // VAR_EXTERNAL names a global declared elsewhere: still a reference.
+        const block = n as unknown as VarBlock;
+        if (block.blockType === "VAR_EXTERNAL") break;
+        for (const decl of block.declarations) {
+          for (const declared of decl.names)
+            out.declared.add(declared.toUpperCase());
+        }
+        break;
+      }
       case "TypeReference": {
         const tr = n as unknown as { name: string; elementTypeName?: string };
-        out.add(tr.name.toUpperCase());
+        out.names.add(tr.name.toUpperCase());
         if (tr.elementTypeName) {
-          out.add(tr.elementTypeName.toUpperCase());
+          out.names.add(tr.elementTypeName.toUpperCase());
         }
         break;
       }
       case "FunctionBlockDeclaration": {
         const fbd = n as unknown as { extends?: string; implements?: string[] };
-        if (fbd.extends) out.add(fbd.extends.toUpperCase());
+        if (fbd.extends) out.names.add(fbd.extends.toUpperCase());
         if (fbd.implements) {
           for (const iface of fbd.implements) {
-            out.add(iface.toUpperCase());
+            out.names.add(iface.toUpperCase());
           }
         }
         break;
@@ -236,7 +255,7 @@ function collectReferencedNames(node: ASTNode, out: Set<string>): void {
         const id = n as unknown as { extends?: string[] };
         if (id.extends) {
           for (const base of id.extends) {
-            out.add(base.toUpperCase());
+            out.names.add(base.toUpperCase());
           }
         }
         break;
@@ -256,34 +275,36 @@ function computeChunkDeps(
   ast: CompilationUnit,
   ownership: Map<string, string>,
 ): LibraryChunkDep[] {
-  const referenced = new Set<string>();
+  const found: ReferencedNames = {
+    names: new Set(),
+    variables: new Set(),
+    declared: new Set(),
+  };
 
   switch (kind) {
     case "function": {
       const fn = ast.functions.find((f) => f.name === name);
-      if (fn) collectReferencedNames(fn as unknown as ASTNode, referenced);
+      if (fn) collectReferencedNames(fn as unknown as ASTNode, found);
       break;
     }
     case "functionBlock": {
       if (name.startsWith("Program_")) {
         const progName = name.slice("Program_".length);
         const prog = ast.programs.find((p) => p.name === progName);
-        if (prog)
-          collectReferencedNames(prog as unknown as ASTNode, referenced);
+        if (prog) collectReferencedNames(prog as unknown as ASTNode, found);
       } else {
         const fb = ast.functionBlocks.find((f) => f.name === name);
-        if (fb) collectReferencedNames(fb as unknown as ASTNode, referenced);
+        if (fb) collectReferencedNames(fb as unknown as ASTNode, found);
       }
       break;
     }
     case "type": {
       const t = ast.types.find((td) => td.name === name);
       if (t) {
-        collectReferencedNames(t as unknown as ASTNode, referenced);
+        collectReferencedNames(t as unknown as ASTNode, found);
       } else {
         const iface = ast.interfaces.find((i) => i.name === name);
-        if (iface)
-          collectReferencedNames(iface as unknown as ASTNode, referenced);
+        if (iface) collectReferencedNames(iface as unknown as ASTNode, found);
       }
       break;
     }
@@ -293,11 +314,11 @@ function computeChunkDeps(
       for (const block of ast.globalVarBlocks) {
         for (const decl of block.declarations) {
           if (decl.names.includes(name)) {
-            collectReferencedNames(decl.type as unknown as ASTNode, referenced);
+            collectReferencedNames(decl.type as unknown as ASTNode, found);
             if (decl.initialValue) {
               collectReferencedNames(
                 decl.initialValue as unknown as ASTNode,
-                referenced,
+                found,
               );
             }
           }
@@ -305,6 +326,12 @@ function computeChunkDeps(
       }
       break;
     }
+  }
+
+  // A variable the chunk declares itself is not a library reference, whatever library also uses its name.
+  const referenced = new Set(found.names);
+  for (const variable of found.variables) {
+    if (!found.declared.has(variable)) referenced.add(variable);
   }
 
   // A chunk never depends on itself
