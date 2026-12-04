@@ -113,6 +113,7 @@ import {
   resolveFieldDeclaration as resolveFieldDeclarationUtil,
   type AccessLookup,
   resolveArrayElementType as resolveArrayElementTypeUtil,
+  MAX_TYPE_ALIAS_DEPTH,
   resolveArrayShapeByName,
   typeName as typeNameUtil,
   buildEnumMemberMap,
@@ -6335,9 +6336,21 @@ export class CodeGenerator {
     };
   }
 
+  /** Upper-cased element type of an array type, through nested and named arrays; the type itself otherwise. */
+  private arrayBaseTypeName(typeName: string): string {
+    let current = typeName.toUpperCase();
+    for (let depth = 0; depth < MAX_TYPE_ALIAS_DEPTH && this.ast; depth++) {
+      const element = resolveArrayElementTypeUtil(current, this.ast);
+      if (element === undefined) break;
+      current = element.toUpperCase();
+    }
+    return current;
+  }
+
   /**
    * Topologically sort function blocks so that FBs containing instances of
-   * other FBs are emitted after their dependencies (Kahn's algorithm).
+   * other FBs, directly or as array elements, are emitted after their
+   * dependencies (Kahn's algorithm).
    */
   private topologicalSortFBs(
     fbs: CompilationUnit["functionBlocks"],
@@ -6356,7 +6369,7 @@ export class CodeGenerator {
       const fbDeps = new Set<string>();
       for (const block of fb.varBlocks) {
         for (const decl of block.declarations) {
-          const typeName = decl.type.name.toUpperCase();
+          const typeName = this.arrayBaseTypeName(decl.type.name);
           if (fbMap.has(typeName) && typeName !== fb.name.toUpperCase()) {
             fbDeps.add(typeName);
           }
