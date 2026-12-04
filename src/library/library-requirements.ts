@@ -6,7 +6,7 @@
  * A library chunk can need two things a build must supply:
  *
  *   - other libraries: its `deps` edges into another archive. `StlibArchive.dependencies` records each library the
- *     archive's chunks use, at the version it was compiled against.
+ *     archive declares it depends on, at the version it depends on.
  *   - headers the build environment provides: a C API its `{external}` code calls, listed in `manifest.headers`. This
  *     is the mechanism the runtime itself uses (`TIME()` is `iec_std_lib.hpp`, which every build has); a library
  *     header is the same thing for an API only some builds have. `LibraryChunk.headers` records which of them each
@@ -389,7 +389,7 @@ function displayNames(archive: StlibArchive): Map<string, string> {
 }
 
 /**
- * What an archive needs from a build: the libraries it was compiled against and uses, and the headers its code
+ * What an archive needs from a build: every library it was compiled against, used or not, and the headers its code
  * needs, with their API versions. Archives built before dependencies were recorded list no libraries.
  */
 export function getLibraryDependencies(archive: StlibArchive): {
