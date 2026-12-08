@@ -214,4 +214,68 @@ END_CONFIGURATION
     });
     expect(result.errors.map((e) => e.message)).toEqual([]);
   });
+
+  describe("an interface bound to a shared global function block", () => {
+    const IFACE = `
+INTERFACE IBump
+  METHOD Bump : INT END_METHOD
+END_INTERFACE
+FUNCTION_BLOCK counter IMPLEMENTS IBump
+  VAR n : INT; END_VAR
+  METHOD PUBLIC Bump : INT
+    n := n + 1;
+    Bump := n;
+  END_METHOD
+END_FUNCTION_BLOCK
+`;
+    const ERROR =
+      "An interface cannot refer to shared global 'G_C': calls through it would not take the global's lock. Call the global directly.";
+
+    it("is rejected for a top-level global", () => {
+      expect(
+        messages(`${IFACE}
+VAR_GLOBAL g_c : counter; END_VAR
+PROGRAM main
+  VAR i : IBump; x : INT; END_VAR
+  i := g_c;
+  x := i.Bump();
+END_PROGRAM
+CONFIGURATION config0
+${TASK}
+END_CONFIGURATION
+`),
+      ).toEqual([ERROR]);
+    });
+
+    it("is rejected for a configuration global reached through VAR_EXTERNAL", () => {
+      expect(
+        messages(`${IFACE}
+PROGRAM main
+  VAR_EXTERNAL g_c : counter; END_VAR
+  VAR i : IBump; END_VAR
+  i := g_c;
+END_PROGRAM
+CONFIGURATION config0
+  VAR_GLOBAL g_c : counter; END_VAR
+${TASK}
+END_CONFIGURATION
+`),
+      ).toEqual([ERROR]);
+    });
+
+    it("is accepted for a local instance", () => {
+      expect(
+        messages(`${IFACE}
+PROGRAM main
+  VAR c : counter; i : IBump; x : INT; END_VAR
+  i := c;
+  x := i.Bump();
+END_PROGRAM
+CONFIGURATION config0
+${TASK}
+END_CONFIGURATION
+`),
+      ).toEqual([]);
+    });
+  });
 });

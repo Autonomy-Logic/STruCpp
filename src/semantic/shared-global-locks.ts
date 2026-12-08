@@ -5,7 +5,8 @@
  * VAR_GLOBAL. Each access holds the global's mutex for that access only, except a call on a function block instance
  * held by a shared global (and a method call on one), which holds it while the block's body runs. Every shared global
  * that body reaches is then locked while the first is held. This module reports the calls that can deadlock: a body
- * that reaches the global it is called on, and globals whose calls lock each other in opposite orders.
+ * that reaches the global it is called on, and globals whose calls lock each other in opposite orders. It also
+ * rejects an interface bound to a shared global function block, whose calls would bypass the lock.
  */
 
 import { walkAST } from "../ast-utils.js";
@@ -30,9 +31,10 @@ export interface SharedGlobalLockOptions extends SharedGlobalOptions {
   isLibraryFBType?: (upperName: string) => boolean;
 }
 
-/** A shared global by upper-case name: its declared name and the function block type it holds, if any. */
+/** A shared global by upper-case name: its declared name, its upper-case type and the function block type it holds. */
 interface SharedGlobal {
   name: string;
+  type: string;
   fbType: string | undefined;
 }
 
@@ -112,12 +114,14 @@ export function checkSharedGlobalLockOrder(
       for (const name of decl.names) {
         const key = name.toUpperCase();
         if (!shared.has(key)) {
-          shared.set(key, { name, fbType });
+          shared.set(key, { name, type: decl.type.name.toUpperCase(), fbType });
         }
       }
     }
   }
   if (shared.size === 0) return [];
+  const interfaces = new Set(ast.interfaces.map((i) => i.name.toUpperCase()));
+  const bindings: Array<{ node: ASTNode; global: string }> = [];
 
   const lineage = (
     fb: FunctionBlockDeclaration,
@@ -213,6 +217,29 @@ export function checkSharedGlobalLockOrder(
               }
               break;
             }
+            case "AssignmentStatement": {
+              const assign = node as Extract<
+                Statement,
+                { kind: "AssignmentStatement" }
+              >;
+              const target = rootName(assign.target);
+              const targetType =
+                target === undefined
+                  ? undefined
+                  : (local.get(target) ?? shared.get(target)?.type);
+              const g = globalOf(rootName(assign.value));
+              if (
+                targetType !== undefined &&
+                interfaces.has(targetType) &&
+                assign.target.kind === "VariableExpression" &&
+                assign.target.fieldAccess.length === 0 &&
+                g !== undefined &&
+                shared.get(g)?.fbType !== undefined
+              ) {
+                bindings.push({ node, global: g });
+              }
+              break;
+            }
             case "MethodCallExpression": {
               const call = node as Extract<
                 Expression,
@@ -302,6 +329,14 @@ export function checkSharedGlobalLockOrder(
     });
   };
   const display = (upper: string): string => shared.get(upper)?.name ?? upper;
+
+  for (const binding of bindings) {
+    at(
+      binding.node,
+      `An interface cannot refer to shared global '${display(binding.global)}': calls through it would not take ` +
+        `the global's lock. Call the global directly.`,
+    );
+  }
 
   const edges = new Map<string, Map<string, ASTNode>>();
   for (const facts of allFacts) {
