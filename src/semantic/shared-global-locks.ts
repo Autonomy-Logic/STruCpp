@@ -18,11 +18,16 @@ import type {
   VarBlock,
 } from "../frontend/ast.js";
 import type { CompileError } from "../types.js";
+import {
+  heldFBType,
+  sharedGlobalBlocks,
+  type SharedGlobalOptions,
+} from "./shared-globals.js";
 
-/** Options of {@link checkSharedGlobalLockOrder}. */
-export interface SharedGlobalLockOptions {
-  /** Top-level VAR_GLOBALs stay plain storage (a library build), so only CONFIGURATION globals are shared. */
-  plainTopLevelGlobals?: boolean;
+/** Options of {@link checkSharedGlobalLockOrder}: the generator's shared-global options and its FB types. */
+export interface SharedGlobalLockOptions extends SharedGlobalOptions {
+  /** True for an upper-case function block type name known from outside the unit, such as a linked library. */
+  isLibraryFBType?: (upperName: string) => boolean;
 }
 
 /** A shared global by upper-case name: its declared name and the function block type it holds, if any. */
@@ -93,25 +98,25 @@ export function checkSharedGlobalLockOrder(
     ast.functions.map((f) => [f.name.toUpperCase(), f]),
   );
 
+  const isFBType = (name: string): boolean =>
+    fbs.has(name) || options.isLibraryFBType?.(name) === true;
   const shared = new Map<string, SharedGlobal>();
-  const addShared = (blocks: readonly VarBlock[]): void => {
-    for (const block of blocks) {
-      if (block.isConstant) continue;
-      for (const decl of block.declarations) {
-        const type = (
-          decl.type.elementTypeName ?? decl.type.name
-        ).toUpperCase();
-        for (const name of decl.names) {
-          shared.set(name.toUpperCase(), {
-            name,
-            fbType: fbs.has(type) ? type : undefined,
-          });
+  const blocks = sharedGlobalBlocks(ast, options);
+  for (const block of [...blocks.configuration, ...blocks.topLevel]) {
+    for (const decl of block.declarations) {
+      const fbType = heldFBType(
+        decl.type.name,
+        decl.type.elementTypeName,
+        isFBType,
+      );
+      for (const name of decl.names) {
+        const key = name.toUpperCase();
+        if (!shared.has(key)) {
+          shared.set(key, { name, fbType });
         }
       }
     }
-  };
-  for (const config of ast.configurations) addShared(config.varBlocks);
-  if (options.plainTopLevelGlobals !== true) addShared(ast.globalVarBlocks);
+  }
   if (shared.size === 0) return [];
 
   const lineage = (

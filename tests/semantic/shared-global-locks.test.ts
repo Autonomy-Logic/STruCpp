@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../../src/index.js";
+import { compileStlib } from "../../src/library/library-compiler.js";
 
 const TASK = `
   RESOURCE res0 ON PLC
@@ -143,5 +144,74 @@ END_FUNCTION
 `;
     expect(messages(source)).toHaveLength(1);
     expect(messages(source, true)).toEqual([]);
+  });
+
+  it("rejects opposite-order calls on globals of a function block from a linked library", () => {
+    const lib = compileStlib(
+      [
+        {
+          fileName: "counter.st",
+          source: `
+FUNCTION_BLOCK counter
+  VAR n : INT; END_VAR
+  METHOD PUBLIC Bump : INT
+    VAR_INPUT d : INT; END_VAR
+    n := n + d;
+    Bump := n;
+  END_METHOD
+END_FUNCTION_BLOCK
+`,
+        },
+      ],
+      { name: "counters", version: "1.0.0", namespace: "counters" },
+    );
+    expect(lib.errors).toEqual([]);
+    const result = compile(
+      `
+VAR_GLOBAL g_a : counter; g_b : counter; END_VAR
+PROGRAM main
+  VAR x : INT; END_VAR
+  x := g_a.Bump(g_b.n);
+  x := g_b.Bump(g_a.n);
+END_PROGRAM
+CONFIGURATION config0
+${TASK}
+END_CONFIGURATION
+`,
+      { libraries: [lib.archive] },
+    );
+    expect(result.errors.map((e) => e.message)).toEqual([
+      "Calls on shared globals can lock them in opposite orders (G_A -> G_B -> G_A), which deadlocks when two tasks make them at the same time.",
+    ]);
+  });
+
+  it("ignores globals the host owns under external instance paths", () => {
+    const plc = `
+FUNCTION_BLOCK counter
+  VAR n : INT; END_VAR
+  METHOD PUBLIC Bump : INT
+    VAR_INPUT d : INT; END_VAR
+    n := n + d;
+    Bump := n;
+  END_METHOD
+END_FUNCTION_BLOCK
+VAR_GLOBAL g_a : counter; g_b : counter; END_VAR
+PROGRAM main
+  VAR x : INT; END_VAR
+  x := g_a.Bump(g_b.n);
+  x := g_b.Bump(g_a.n);
+END_PROGRAM
+CONFIGURATION config0
+${TASK}
+END_CONFIGURATION
+`;
+    expect(messages(plc)).toHaveLength(1);
+    const result = compile("VAR_GLOBAL hmi_x : INT; END_VAR", {
+      fileName: "hmi.st",
+      additionalSources: [{ source: plc, fileName: "plc.st" }],
+      externalInstancePaths: true,
+      externalSources: ["plc.st"],
+    });
+    expect(result.errors.map((e) => e.message)).toEqual([]);
   });
 });

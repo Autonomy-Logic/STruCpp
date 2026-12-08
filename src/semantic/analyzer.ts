@@ -444,6 +444,14 @@ export class SemanticAnalyzer {
       this.errors.push(
         ...checkSharedGlobalLockOrder(ast, {
           plainTopLevelGlobals: options.plainTopLevelGlobals === true,
+          instancePaths: {
+            external: options.externalInstancePaths === true,
+            ...(options.externalSources !== undefined
+              ? { externalSources: options.externalSources }
+              : {}),
+          },
+          isLibraryFBType: (name) =>
+            this.symbolTables.lookupFunctionBlock(name) !== undefined,
         }),
       );
     }

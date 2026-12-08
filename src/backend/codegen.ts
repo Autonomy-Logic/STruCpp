@@ -88,6 +88,12 @@ import {
 import { libraryFunctionVarBlocks } from "../library/library-loader.js";
 import { isQualifiedOnly } from "../frontend/attributes.js";
 import { isHostOwned } from "../semantic/instance-paths.js";
+import {
+  heldFBType,
+  isSharedConfiguration,
+  sharedGlobalBlocks,
+  type SharedGlobalOptions,
+} from "../semantic/shared-globals.js";
 import { wrapReferenceChain } from "./reference-types.js";
 import { TypeCodeGenerator, IEC_TO_CPP_VAR_TYPE } from "./type-codegen.js";
 import {
@@ -557,6 +563,9 @@ export class CodeGenerator {
   /** Non-CONSTANT top-level VAR_GLOBALs emitted as `GlobalVar<V>`, by upper-case name. */
   private sharedUnitGlobals = new Map<string, ProjectVarDeclaration>();
 
+  /** CONFIGURATION VAR_GLOBALs this unit emits by upper-case name, built once per generate(). */
+  private sharedConfigurationGlobals = new Map<string, ProjectVarDeclaration>();
+
   /** Upper-case names declared in a VAR_EXTERNAL block of the current scope. */
   private currentScopeExternals = new Set<string>();
 
@@ -676,12 +685,20 @@ export class CodeGenerator {
 
   /** A PROGRAM, CONFIGURATION or top-level VAR_GLOBAL block the host owns. */
   private isHostOwned(node: ASTNode): boolean {
-    return isHostOwned(node, {
-      external: this.externalInstancePaths,
-      ...(this.options.externalSources !== undefined
-        ? { externalSources: this.options.externalSources }
-        : {}),
-    });
+    return isHostOwned(node, this.sharedGlobalOptions().instancePaths ?? {});
+  }
+
+  /** The options {@link sharedGlobalBlocks} decides this unit's shared globals with. */
+  private sharedGlobalOptions(): SharedGlobalOptions {
+    return {
+      plainTopLevelGlobals: this.options.plainTopLevelGlobals === true,
+      instancePaths: {
+        external: this.externalInstancePaths,
+        ...(this.options.externalSources !== undefined
+          ? { externalSources: this.options.externalSources }
+          : {}),
+      },
+    };
   }
 
   /** The unit has an instance path (`external`: or a global) compiled through an `InstancePathRef`. */
@@ -1258,6 +1275,7 @@ export class CodeGenerator {
     this.tempVarCounter = 0;
     this.ast = ast; // Store AST for looking up program bodies
     this.sharedUnitGlobals = this.collectSharedUnitGlobals(ast);
+    this.sharedConfigurationGlobals = new Map();
 
     // Build set of known FB types from AST (library FB types already registered
     // via registerLibraryFBTypes() before generate() is called)
@@ -1353,9 +1371,10 @@ export class CodeGenerator {
     );
     this.hostConfigurations = new Set(
       ast.configurations
-        .filter((c) => this.isHostOwned(c))
+        .filter((c) => !isSharedConfiguration(c, this.sharedGlobalOptions()))
         .map((c) => c.name.toUpperCase()),
     );
+    this.sharedConfigurationGlobals = this.collectConfigurationGlobals();
     this.usesInstancePaths = { external: false, configuration: false };
     walkAST(ast, (node) => {
       if (node.kind !== "VariableExpression") return;
@@ -3110,9 +3129,8 @@ export class CodeGenerator {
     ast: CompilationUnit,
   ): Map<string, ProjectVarDeclaration> {
     const globals = new Map<string, ProjectVarDeclaration>();
-    if (this.options.plainTopLevelGlobals === true) return globals;
-    for (const block of ast.globalVarBlocks) {
-      if (block.isConstant || this.isHostOwned(block)) continue;
+    for (const block of sharedGlobalBlocks(ast, this.sharedGlobalOptions())
+      .topLevel) {
       for (const decl of block.declarations) {
         for (const name of decl.names) {
           globals.set(
@@ -3125,18 +3143,15 @@ export class CodeGenerator {
     return globals;
   }
 
-  /** CONFIGURATION VAR_GLOBALs this unit emits, the first declaration of each name. */
-  private configurationGlobals(): ProjectVarDeclaration[] {
-    if (!this.projectModel) return [];
-    const seen = new Set<string>();
-    const globals: ProjectVarDeclaration[] = [];
+  /** CONFIGURATION VAR_GLOBALs this unit emits by upper-case name, the first declaration of each name. */
+  private collectConfigurationGlobals(): Map<string, ProjectVarDeclaration> {
+    const globals = new Map<string, ProjectVarDeclaration>();
+    if (!this.projectModel) return globals;
     for (const config of this.projectModel.configurations) {
       if (this.hostConfigurations.has(config.name.toUpperCase())) continue;
       for (const gvar of config.globalVars) {
         const key = gvar.name.toUpperCase();
-        if (seen.has(key)) continue;
-        seen.add(key);
-        globals.push(gvar);
+        if (!globals.has(key)) globals.set(key, gvar);
       }
     }
     return globals;
@@ -3145,9 +3160,9 @@ export class CodeGenerator {
   /** A global whose type is a function block, or an array of one, needs its class complete where it is defined. */
   private holdsFBInstance(gvar: ProjectVarDeclaration): boolean {
     return (
-      this.isFBType(gvar.typeName) ||
-      (gvar.elementTypeName !== undefined &&
-        this.isFBType(gvar.elementTypeName))
+      heldFBType(gvar.typeName, gvar.elementTypeName, (name) =>
+        this.isFBType(name),
+      ) !== undefined
     );
   }
 
@@ -3158,7 +3173,7 @@ export class CodeGenerator {
    */
   private emitSharedGlobals(fbInstances: boolean): void {
     const globals = [
-      ...this.configurationGlobals(),
+      ...this.sharedConfigurationGlobals.values(),
       ...this.sharedUnitGlobals.values(),
     ].filter((gvar) => this.holdsFBInstance(gvar) === fbInstances);
     if (globals.length === 0) return;
@@ -6379,11 +6394,7 @@ export class CodeGenerator {
     }
     const gvar =
       this.sharedUnitGlobals.get(upper) ??
-      (external
-        ? this.configurationGlobals().find(
-            (g) => g.name.toUpperCase() === upper,
-          )
-        : undefined);
+      (external ? this.sharedConfigurationGlobals.get(upper) : undefined);
     if (gvar === undefined) return undefined;
     const ns = this.projectModel
       ? getProjectNamespace(this.projectModel)
