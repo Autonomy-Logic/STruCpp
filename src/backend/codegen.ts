@@ -520,6 +520,9 @@ export class CodeGenerator {
   /** Counter for generating unique temporary variable names */
   private tempVarCounter = 0;
 
+  /** Declarations of the subscript indices hoisted out of the access tail being rendered under a global's lock. */
+  private lockedIndices: string[] | undefined;
+
   /**
    * Stack of loop exit labels for EXIT codegen. C++ `break` only escapes the
    * innermost switch/loop, so `EXIT` inside a `CASE` nested in a loop must
@@ -3722,14 +3725,20 @@ export class CodeGenerator {
         if (trimmed) baseVar.accessChain = trimmed;
         else delete baseVar.accessChain;
       }
-      const lv = this.renderAccessTail("(*__glk)", baseVar, nameUpper);
+      const { prelude, text: lv } = this.hoistLockedIndices(() =>
+        this.renderAccessTail("(*__glk)", baseVar, nameUpper),
+      );
+      for (const line of prelude) this.emit(`${indent}${line}`);
       this.emit(
         `${indent}${ptr}->with_lock([&](auto* __glk){ ${lv} = (${lv} & ~(1ULL << ${lastField})) | ((${tmp} ? 1ULL : 0ULL) << ${lastField}); });`,
       );
       return;
     }
 
-    const lv = this.renderAccessTail("(*__glk)", target, nameUpper);
+    const { prelude, text: lv } = this.hoistLockedIndices(() =>
+      this.renderAccessTail("(*__glk)", target, nameUpper),
+    );
+    for (const line of prelude) this.emit(`${indent}${line}`);
     this.emit(
       `${indent}${ptr}->with_lock([&](auto* __glk){ ${lv} = ${tmp}; });`,
     );
@@ -4376,12 +4385,16 @@ export class CodeGenerator {
     // VAR_GLOBAL). Take the global's own mutex and read the canonical value
     // directly through with_lock — a field/element read copies only that
     // sub-value, never the whole struct. The lock lives inside
-    // GlobalVar::with_lock (compiled out when not STRUCPP_THREADED), and each
-    // with_lock is self-contained (acquire → return → release), so several
-    // composite-global reads in one expression are sequential, never nested.
+    // GlobalVar::with_lock (compiled out when not STRUCPP_THREADED). Indices
+    // are evaluated before the lock, so no other global's lock nests in it.
     if (shared !== undefined) {
-      const inner = this.renderAccessTail("(*__glk)", expr, nameUpper);
-      return `${shared.ptr}->with_lock([&](auto* __glk){ return ${inner}; })`;
+      const { prelude, text: inner } = this.hoistLockedIndices(() =>
+        this.renderAccessTail("(*__glk)", expr, nameUpper),
+      );
+      return this.withIndexPrelude(
+        prelude,
+        `${shared.ptr}->with_lock([&](auto* __glk){ return ${inner}; })`,
+      );
     }
 
     // Handle THIS reference
@@ -4580,13 +4593,13 @@ export class CodeGenerator {
         );
       if (tail.length === 0 && isScalarGlobal(ref.rootType))
         return `${ref.variable}.read()`;
-      const inner = this.generateAccessChain(
-        "(*__glk)",
-        tail,
-        ref.variable,
-        rootTypeName,
+      const { prelude, text: inner } = this.hoistLockedIndices(() =>
+        this.generateAccessChain("(*__glk)", tail, ref.variable, rootTypeName),
       );
-      return `${ref.variable}.with_lock([&](auto* __glk){ return ${inner}; })`;
+      return this.withIndexPrelude(
+        prelude,
+        `${ref.variable}.with_lock([&](auto* __glk){ return ${inner}; })`,
+      );
     }
     return undefined;
   }
@@ -4616,18 +4629,19 @@ export class CodeGenerator {
     this.emit(`${indent}auto ${tmp} = ${source};`);
     const last = tail[tail.length - 1];
     if (last?.kind === "field" && /^\d+$/.test(last.name)) {
-      const lv = this.generateAccessChain(
-        "(*__glk)",
-        tail.slice(0, -1),
-        name,
-        typeName,
+      const { prelude, text: lv } = this.hoistLockedIndices(() =>
+        this.generateAccessChain("(*__glk)", tail.slice(0, -1), name, typeName),
       );
+      for (const line of prelude) this.emit(`${indent}${line}`);
       this.emit(
         `${indent}${name}.with_lock([&](auto* __glk){ ${lv} = (${lv} & ~(1ULL << ${last.name})) | ((${tmp} ? 1ULL : 0ULL) << ${last.name}); });`,
       );
       return true;
     }
-    const lv = this.generateAccessChain("(*__glk)", tail, name, typeName);
+    const { prelude, text: lv } = this.hoistLockedIndices(() =>
+      this.generateAccessChain("(*__glk)", tail, name, typeName),
+    );
+    for (const line of prelude) this.emit(`${indent}${line}`);
     this.emit(
       `${indent}${name}.with_lock([&](auto* __glk){ ${lv} = ${tmp}; });`,
     );
@@ -4658,6 +4672,47 @@ export class CodeGenerator {
   }
 
   /**
+   * Subscript index. Inside {@link hoistLockedIndices}, an index that is not a plain name or literal is stored in a
+   * temp declared before the lock, so evaluating it never takes another global's lock while that one is held.
+   */
+  private renderIndex(idx: Expression): string {
+    const hoist = this.lockedIndices;
+    this.lockedIndices = undefined;
+    let text: string;
+    try {
+      text = this.generateExpression(idx);
+    } finally {
+      this.lockedIndices = hoist;
+    }
+    if (hoist === undefined || /^[\w.]+$/.test(text)) return text;
+    const tmp = `__gix_${this.tempVarCounter++}`;
+    hoist.push(`auto ${tmp} = ${text};`);
+    return tmp;
+  }
+
+  /** Renders an access tail that runs under a global's lock; `prelude` declares its hoisted indices. */
+  private hoistLockedIndices(render: () => string): {
+    prelude: string[];
+    text: string;
+  } {
+    const outer = this.lockedIndices;
+    const prelude: string[] = [];
+    this.lockedIndices = prelude;
+    try {
+      return { prelude, text: render() };
+    } finally {
+      this.lockedIndices = outer;
+    }
+  }
+
+  /** A locked expression preceded by its hoisted index declarations, as one immediately invoked lambda. */
+  private withIndexPrelude(prelude: readonly string[], expr: string): string {
+    return prelude.length === 0
+      ? expr
+      : `[&]{ ${prelude.join(" ")} return ${expr}; }()`;
+  }
+
+  /**
    * Render an expression's access chain (subscripts / field access / bit access /
    * dereference) onto a given base string. Factored out of
    * generateVariableExpression so the same access logic can be rendered onto a
@@ -4683,11 +4738,11 @@ export class CodeGenerator {
     // iec_runtime_fault(ArrayBounds) on -fno-exceptions MCU targets — instead of
     // the unchecked operator[]/operator() that silently corrupts memory.
     if (expr.subscripts.length > 1) {
-      const args = expr.subscripts.map((sub) => this.generateExpression(sub));
+      const args = expr.subscripts.map((sub) => this.renderIndex(sub));
       result += `.at(${args.join(", ")})`;
     } else {
       for (const sub of expr.subscripts) {
-        result += `.at(${this.generateExpression(sub)})`;
+        result += `.at(${this.renderIndex(sub)})`;
       }
     }
 
@@ -4794,12 +4849,10 @@ export class CodeGenerator {
           // MCU targets. operator[] stays unchecked+constexpr for the debug-table
           // generator's &arr[i] address-of expressions; POU bodies use .at().
           if (step.indices.length > 1) {
-            const args = step.indices.map((idx) =>
-              this.generateExpression(idx),
-            );
+            const args = step.indices.map((idx) => this.renderIndex(idx));
             result += `.at(${args.join(", ")})`;
           } else if (step.indices.length === 1) {
-            result += `.at(${this.generateExpression(step.indices[0]!)})`;
+            result += `.at(${this.renderIndex(step.indices[0]!)})`;
           }
           break;
         }
@@ -5066,14 +5119,18 @@ export class CodeGenerator {
       expr.object.kind === "VariableExpression" && !expr.object.isDereference
         ? this.sharedGlobalPointer(expr.object.name)
         : undefined;
-    const obj =
-      sharedObject !== undefined && expr.object.kind === "VariableExpression"
-        ? this.renderAccessTail(
-            "(*__glk)",
-            expr.object,
-            expr.object.name.toUpperCase(),
+    const object = expr.object;
+    const locked =
+      sharedObject !== undefined && object.kind === "VariableExpression"
+        ? this.hoistLockedIndices(() =>
+            this.renderAccessTail(
+              "(*__glk)",
+              object,
+              object.name.toUpperCase(),
+            ),
           )
-        : this.generateExpression(expr.object);
+        : undefined;
+    const obj = locked?.text ?? this.generateExpression(expr.object);
     const objType = this.methodCallObjectType(expr.object);
     const args = this.methodCallArguments(
       objType,
@@ -5087,7 +5144,10 @@ export class CodeGenerator {
         : this.resolveMethodNameGlobal(expr.methodName);
     const call = `${obj}${this.memberAccessSeparator(objType)}${method}(${args})`;
     return sharedObject !== undefined
-      ? `${sharedObject.ptr}->with_lock([&](auto* __glk){ return ${call}; })`
+      ? this.withIndexPrelude(
+          locked?.prelude ?? [],
+          `${sharedObject.ptr}->with_lock([&](auto* __glk){ return ${call}; })`,
+        )
       : call;
   }
 
@@ -6600,20 +6660,23 @@ export class CodeGenerator {
       bound !== undefined ? bound.get(arg)?.name : arg.name?.toUpperCase();
 
     if (sharedRoot !== undefined) {
-      const instanceTail =
-        call.instance !== undefined &&
-        call.instance.kind === "VariableExpression"
-          ? this.renderAccessTail(
-              "(*__glk)",
-              call.instance,
-              call.instance.name.toUpperCase(),
+      const instance = call.instance;
+      const { prelude, text: instanceTail } =
+        instance !== undefined && instance.kind === "VariableExpression"
+          ? this.hoistLockedIndices(() =>
+              this.renderAccessTail(
+                "(*__glk)",
+                instance,
+                instance.name.toUpperCase(),
+              ),
             )
-          : "(*__glk)";
+          : { prelude: [], text: "(*__glk)" };
       this.emitSharedFBInvocation(
         call,
         indent,
         sharedRoot.ptr,
         instanceTail,
+        prelude,
         fbTypeName,
         filteredArgs,
         paramName,
@@ -6706,6 +6769,7 @@ export class CodeGenerator {
     indent: string,
     ptr: string,
     instanceTail: string,
+    instancePrelude: readonly string[],
     fbTypeName: string | undefined,
     args: Argument[],
     paramName: (arg: Argument) => string | undefined,
@@ -6750,6 +6814,7 @@ export class CodeGenerator {
     const enoTemp = enoVar !== null ? temp() : null;
     if (enoTemp !== null) this.emit(`${inner}bool ${enoTemp} = false;`);
 
+    for (const line of instancePrelude) this.emit(`${inner}${line}`);
     this.emit(`${inner}${ptr}->with_lock([&](auto* __glk) {`);
     this.emit(`${body}auto& __gfb = ${instanceTail};`);
     for (const input of inputs) {
@@ -6829,11 +6894,10 @@ export class CodeGenerator {
       (shared.composite || target.fieldAccess.length > 0)
     ) {
       const ptr = shared.ptr;
-      const lv = this.renderAccessTail(
-        "(*__glk)",
-        target,
-        target.name.toUpperCase(),
+      const { prelude, text: lv } = this.hoistLockedIndices(() =>
+        this.renderAccessTail("(*__glk)", target, target.name.toUpperCase()),
       );
+      for (const line of prelude) this.emit(`${indent}${line}`);
       this.emit(
         `${indent}${ptr}->with_lock([&](auto* __glk){ ${lv} = ${source}; });`,
       );
