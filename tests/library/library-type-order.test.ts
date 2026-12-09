@@ -66,10 +66,13 @@ describe("library types in the unit header", () => {
     const header = result.headerCode;
     const structLine = lineOf(header, "struct HMI_ALARM_ENTRY {");
     expect(structLine).toBeLessThan(
-      lineOf(header, "inline Array1D<HMI_ALARM_ENTRY, 1, 10> ALARMS{};"),
+      lineOf(
+        header,
+        "inline GlobalVar<Array1D<HMI_ALARM_ENTRY, 1, 10>> ALARMS{};",
+      ),
     );
     expect(structLine).toBeLessThan(
-      lineOf(header, "inline HMI_ALARM_ENTRY SINGLE{};"),
+      lineOf(header, "inline GlobalVar<HMI_ALARM_ENTRY> SINGLE{};"),
     );
     expect(structLine).toBeLessThan(
       lineOf(
@@ -95,7 +98,7 @@ describe("library types in the unit header", () => {
     expect(
       lineOf(result.headerCode, '#include "generated_libraries.hpp"'),
     ).toBeLessThan(
-      lineOf(result.headerCode, "inline HMI_ALARM_ENTRY SINGLE{};"),
+      lineOf(result.headerCode, "inline GlobalVar<HMI_ALARM_ENTRY> SINGLE{};"),
     );
   });
 });

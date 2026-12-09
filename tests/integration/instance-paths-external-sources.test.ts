@@ -109,10 +109,11 @@ describe("externalSources", () => {
     expect(header).not.toContain("class Configuration_CONFIG0 :");
     expect(header).not.toContain("GlobalVar<IEC_INT> GCOUNT");
     expect(header).not.toContain("inline GVL_T GVL");
+    expect(header).not.toContain("GlobalVar<GVL_T> GVL");
     const files = hmi.cppFiles.map((f) => f.name);
     expect(files).toContain("pou_HMIMAIN.cpp");
     expect(files).not.toContain("pou_MAIN.cpp");
-    expect(hmi.cppCode).toContain("HMI__REQUEST = 5;");
+    expect(hmi.cppCode).toContain("(&hmi::HMI__REQUEST)->write(5);");
     expect(hmi.instancePaths?.map((e) => e.path)).toEqual([
       "CONFIG0.RES0.INSTANCE0.MAIN.RUN",
       "CONFIG0.RES0.INSTANCE0.MAIN.SPEED",
@@ -279,7 +280,7 @@ describeIfGpp("externalSources compiled and run with g++", () => {
       const parts = p.split(".");
       if (parts.length === 5) return `g_config.${parts[2]}.${parts[4]}`;
       if (parts[0] === "CONFIG0") return `strucpp::${parts[1]}.value`;
-      return `strucpp::${parts.join(".")}`;
+      return [`strucpp::${parts[0]}.value`, ...parts.slice(1)].join(".");
     };
     const host: string[] = ["namespace strucpp {"];
     host.push("void* external_variable(uint32_t id) { switch (id) {");
@@ -315,8 +316,8 @@ int main() {
   h_config.HMIINSTANCE.run();
   auto& P = g_config.INSTANCE0;
   std::printf("%d %d %d %d %d %d\\n", (int)P.SPEED.get(), (int)P.RUN.get(),
-    (int)strucpp::GCOUNT.value.get(), (int)strucpp::GVL.OUTPUT1.get(),
-    (int)hmi::HMI__REQUEST.get(), (int)h_config.HMIINSTANCE.PAGE.get());
+    (int)strucpp::GCOUNT.value.get(), (int)strucpp::GVL.value.OUTPUT1.get(),
+    (int)hmi::HMI__REQUEST.value.get(), (int)h_config.HMIINSTANCE.PAGE.get());
   return 0;
 }`,
     };

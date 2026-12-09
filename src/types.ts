@@ -136,6 +136,8 @@ export interface CompileOptions {
    * Production compiles leave it off and see no output change.
    */
   emitChunkMarkers?: boolean;
+  /** Emit non-CONSTANT top-level VAR_GLOBALs as plain storage instead of `GlobalVar<V>`, as a library build does. */
+  plainTopLevelGlobals?: boolean;
 }
 
 /**

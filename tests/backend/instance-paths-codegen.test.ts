@@ -87,10 +87,12 @@ describe("instance paths: default mode", () => {
     expect(header).not.toContain("iec_external.hpp");
   });
 
-  it("reaches a configuration global under its lock and a top-level global directly", () => {
+  it("reaches a configuration global and a top-level global under their locks", () => {
     expect(body).toContain("GCOUNT.write(GCOUNT.read() + 1);");
     expect(body).not.toContain("GCOUNT.value");
-    expect(body).toContain("GVL.OUTPUT1 = X;");
+    expect(body).toContain(
+      "(&strucpp::GVL)->with_lock([&](auto* __glk){ (*__glk).OUTPUT1 = __gwv_0; });",
+    );
   });
 
   it("still emits the programs, the configuration and the debug table", () => {

@@ -60,7 +60,7 @@ describe("structure initializers — file-level VAR_GLOBAL", () => {
     `);
     expectOk(result);
     expect(result.headerCode).toContain(
-      "inline POINT ORIGIN = strucpp::iec_struct_init<POINT>([](auto& v0) { v0.X = 1.0; v0.Y = 2.0; });",
+      "inline GlobalVar<POINT> ORIGIN{strucpp::iec_struct_init<POINT>([](auto& v0) { v0.X = 1.0; v0.Y = 2.0; })};",
     );
   });
 
