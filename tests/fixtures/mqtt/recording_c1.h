@@ -3,7 +3,8 @@
 /**
  * A recording C1 (openplc_mqtt.h) for the MQTT library's g++ tests. openplc_mqtt_client_poll hands out slot 3 while
  * enabled and releases it to 0 when disabled; a started job stays busy. Each publish start and job poll is recorded
- * with the slot, and each publish start with the topic and payload lengths it received.
+ * with the slot, and each publish start with the topic and payload lengths it received. Each subscribe start is
+ * counted, and openplc_mqtt_subscription_poll answers what the test scripts.
  */
 #pragma once
 
@@ -31,6 +32,14 @@ int publish_count = 0;
 long long poll_slots[kMaxCalls];
 /** Number of openplc_mqtt_job_poll calls recorded. */
 int poll_count = 0;
+
+/** Number of openplc_mqtt_subscribe_start calls. */
+int subscribe_count = 0;
+
+/** The code openplc_mqtt_subscription_poll returns. */
+openplc_mqtt_err subscription_poll_err = OPENPLC_MQTT_ERR_OK;
+/** The subscribed flag openplc_mqtt_subscription_poll reports. */
+bool subscription_subscribed = false;
 
 /** Prints `"name":[v0,v1,...]` for the first `count` values. */
 inline void print_list(const char *name, const long long *values, int count) {
@@ -68,8 +77,9 @@ openplc_mqtt_err openplc_mqtt_publish_start(uint8_t slot, const char *, size_t t
     return OPENPLC_MQTT_ERR_OK;
 }
 
-/** Accepts every subscription as handle 1. */
+/** Counts the call and accepts every subscription as handle 1. */
 openplc_mqtt_err openplc_mqtt_subscribe_start(uint8_t, const char *, size_t, uint8_t, uint8_t *sub_out) {
+    recording_c1::subscribe_count++;
     *sub_out = 1;
     return OPENPLC_MQTT_ERR_OK;
 }
@@ -88,9 +98,10 @@ openplc_mqtt_err openplc_mqtt_job_poll(uint8_t slot, uint16_t, openplc_mqtt_job_
     return OPENPLC_MQTT_ERR_OK;
 }
 
-/** Reports the subscription not yet subscribed. */
-openplc_mqtt_err openplc_mqtt_subscription_poll(uint8_t, uint8_t, openplc_mqtt_subscription_status *) {
-    return OPENPLC_MQTT_ERR_OK;
+/** Reports the scripted subscribed flag and returns the scripted code; by default not yet subscribed and OK. */
+openplc_mqtt_err openplc_mqtt_subscription_poll(uint8_t, uint8_t, openplc_mqtt_subscription_status *status_out) {
+    status_out->subscribed = recording_c1::subscription_subscribed;
+    return recording_c1::subscription_poll_err;
 }
 
 /** Has no message to hand over. */

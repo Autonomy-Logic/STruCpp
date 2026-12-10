@@ -3,7 +3,7 @@
 /**
  * Programs using the bundled MQTT library, built through `compile` with the build providing openplc_mqtt.h, linked by
  * g++ to the recording C1 of `tests/fixtures/mqtt/` and run: the CONNECTION handle and its slot, the RAM bound at the
- * class S lengths, and a text over the build's limit reaching C1 at limit + 1.
+ * class S lengths, a text over the build's limit reaching C1 at limit + 1, and one subscription per MQTT_SUBSCRIBE.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as fs from "fs";
@@ -169,5 +169,47 @@ END_PROGRAM
         MQTT_STRING_LENGTH: 129,
       }),
     ).toEqual({ topicLength: [129] });
+  });
+
+  it("ignores a rising edge of EXECUTE while MQTT_SUBSCRIBE holds a subscription, and subscribes again on the next edge once the poll reports CONNECTION_LOST", () => {
+    const program = `PROGRAM main
+  VAR
+    client1 : MQTT_CLIENT;
+    subscriber : MQTT_SUBSCRIBE;
+    go : BOOL;
+  END_VAR
+  client1(ENABLE := TRUE, BROKER := '10.0.0.5', TLS := FALSE);
+  subscriber(CLIENT := client1.CONNECTION, EXECUTE := go, TOPIC_FILTER := 'plant/+/cmd', QOS := 1);
+END_PROGRAM
+`;
+    const main = `int main() {
+  strucpp::Program_MAIN program;
+  long long starts[3];
+  recording_c1::subscription_subscribed = true;
+  program.GO = true;
+  program.run();
+  starts[0] = recording_c1::subscribe_count;
+  program.GO = false;
+  program.run();
+  program.GO = true;
+  program.run();
+  starts[1] = recording_c1::subscribe_count;
+  recording_c1::subscription_subscribed = false;
+  recording_c1::subscription_poll_err = OPENPLC_MQTT_ERR_CONNECTION_LOST;
+  program.GO = false;
+  program.run();
+  program.GO = true;
+  program.run();
+  starts[2] = recording_c1::subscribe_count;
+  std::printf("{");
+  recording_c1::print_list("subscribeStartsAfterEdge", starts, 3);
+  std::printf("}\\n");
+  return 0;
+}
+`;
+
+    expect(runOnHost("mqtt_subscribe_edges", program, main)).toEqual({
+      subscribeStartsAfterEdge: [1, 1, 2],
+    });
   });
 });
