@@ -155,6 +155,44 @@ END_CONFIGURATION
     expect(cpp).toContain("&g_config.INSTANCE0.NOTE");
   });
 
+  it("registers a member declared STRING(<NAME>) with the build constant's value, and skips it when the build has no value", () => {
+    const source = `
+FUNCTION_BLOCK Holder
+  VAR_OUTPUT
+    msg : STRING(MSG_LEN);
+  END_VAR
+END_FUNCTION_BLOCK
+
+PROGRAM main
+  VAR
+    h : Holder;
+  END_VAR
+  h();
+END_PROGRAM
+
+CONFIGURATION Config0
+  RESOURCE Res0 ON PLC
+    TASK task0(INTERVAL := T#20ms, PRIORITY := 1);
+    PROGRAM instance0 WITH task0 : main;
+  END_RESOURCE
+END_CONFIGURATION
+`;
+    const sized = compile(source, { globalConstants: { MSG_LEN: 40 } });
+    expect(sized.errors).toEqual([]);
+    expect(
+      sized.debugMap!.leaves.find((l) => l.path === "INSTANCE0.H.MSG")?.type,
+    ).toBe("STRING");
+    expect(sized.debugTableCpp!).toMatch(/<40>[^\n]*\/\/ INSTANCE0\.H\.MSG$/m);
+
+    const unsized = compile(source);
+    expect(
+      unsized.debugMap!.leaves.find((l) => l.path === "INSTANCE0.H.MSG"),
+    ).toBeUndefined();
+    expect(unsized.warnings.map((w) => w.message)).toContain(
+      "INSTANCE0.H.MSG is not debuggable: declared STRING(MSG_LEN): the debugger needs the length as a number",
+    );
+  });
+
   it("emits valid C++ source with the expected pointer expressions", () => {
     const result = compile(simpleBlinkSource);
     const cpp = result.debugTableCpp!;

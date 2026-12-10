@@ -197,6 +197,25 @@ describe("loadLibraryConfig", () => {
     });
     expect(() => loadLibraryConfig(tmp)).toThrow(/documentation/);
   });
+
+  it("loads headers as names or { name, version }, and refuses an absolute name or an empty version naming the entry", () => {
+    const base = { name: "x", version: "1", namespace: "ns" };
+    const headers = ["host_api.h", { name: "openplc_mqtt.h", version: "1" }];
+    writeJson("library.json", { ...base, headers });
+    expect(loadLibraryConfig(tmp)?.headers).toEqual(headers);
+
+    writeJson("library.json", {
+      ...base,
+      headers: [{ name: "/opt/mqtt/absolute_api.h", version: "1" }],
+    });
+    expect(() => loadLibraryConfig(tmp)).toThrow(/\/opt\/mqtt\/absolute_api\.h/);
+
+    writeJson("library.json", {
+      ...base,
+      headers: ["host_api.h", { name: "versioned_api.h", version: "" }],
+    });
+    expect(() => loadLibraryConfig(tmp)).toThrow(/versioned_api\.h/);
+  });
 });
 
 describe("applyLibraryConfigDocumentation", () => {
