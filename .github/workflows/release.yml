@@ -316,8 +316,8 @@ jobs:
           name: strucpp-win32-x64
 
       - name: Unpack binary
-        shell: bash
-        run: unzip -o strucpp-win32-x64.zip -d unpacked
+        shell: pwsh
+        run: Expand-Archive -Path strucpp-win32-x64.zip -DestinationPath unpacked -Force
 
       - name: Smoke-test binary
         shell: bash
