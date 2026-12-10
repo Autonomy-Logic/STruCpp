@@ -941,6 +941,9 @@ function runPipeline(
       ...(mergedOptions.externalSources !== undefined
         ? { externalSources: mergedOptions.externalSources }
         : {}),
+      ...(mergedOptions.plainTopLevelGlobals === true
+        ? { plainTopLevelGlobals: true }
+        : {}),
     });
     symbolTables = semanticResult.symbolTables;
     instancePaths = semanticResult.instancePaths;
@@ -1122,6 +1125,9 @@ export function compile(
       : {}),
     ...(pipeline.mergedOptions.emitChunkMarkers
       ? { emitChunkMarkers: true }
+      : {}),
+    ...(pipeline.mergedOptions.plainTopLevelGlobals === true
+      ? { plainTopLevelGlobals: true }
       : {}),
   });
   codegen.setProjectModel(pipeline.projectModel!);
