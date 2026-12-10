@@ -106,7 +106,8 @@ export interface CompileOptions {
    * library POU the unit uses is checked before code generation: each header it needs, transitively, must be
    * provided at the version it was compiled against, or the compile fails naming the POU. POUs the unit does not use
    * are never checked, and never emitted when the build lacks what they need. Undefined: the environment is not
-   * stated and headers are not checked. Library requirements are checked against `libraries` either way.
+   * stated and headers are not checked, except in a test build, which then provides none and leaves out the library
+   * POUs that need a header. Library requirements are checked against `libraries` either way.
    */
   providedHeaders?: import("./library/library-manifest.js").HeaderRequirement[];
 
