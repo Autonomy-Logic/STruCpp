@@ -121,7 +121,7 @@ const C3_DEFAULTS: Record<string, Record<string, string>> = {
 
 /** The C9 codes each block's help names besides 17 and 18, which every block reports. */
 const C9_CODES: Record<string, number[]> = {
-  MQTT_CLIENT: [1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 16, 19, 20, 21],
+  MQTT_CLIENT: [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 16, 19, 20, 21],
   MQTT_PUBLISH: [10, 11, 13, 15, 19, 21],
   MQTT_SUBSCRIBE: [10, 11, 12, 13, 14, 15, 19, 21],
   MQTT_UNSUBSCRIBE: [10, 13, 15, 19, 21],
