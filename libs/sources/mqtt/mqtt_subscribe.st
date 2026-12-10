@@ -24,7 +24,7 @@ FUNCTION_BLOCK MQTT_SUBSCRIBE
     SUB : USINT;
   END_VAR
   RECEIVED := FALSE;
-  IF EXECUTE AND NOT EXECUTE_PREV THEN
+  IF EXECUTE AND NOT EXECUTE_PREV AND NOT ACTIVE THEN
     {external
       uint8_t slot = CLIENT.SLOT.get();
       uint8_t sub = 0;
@@ -46,6 +46,10 @@ FUNCTION_BLOCK MQTT_SUBSCRIBE
       LOST_COUNT = status.lost_count;
       ERROR = err != OPENPLC_MQTT_ERR_OK;
       ERROR_ID = (int32_t)err;
+      if (err == OPENPLC_MQTT_ERR_SUBSCRIPTION_REFUSED || err == OPENPLC_MQTT_ERR_ACK_TIMEOUT ||
+          err == OPENPLC_MQTT_ERR_CONNECTION_LOST || err == OPENPLC_MQTT_ERR_INVALID_INPUT) {
+        ACTIVE = false;
+      }
       if (status.subscribed) {
         char topic[MQTT_STRING_LENGTH];
         char payload[MQTT_PAYLOAD_LENGTH];
