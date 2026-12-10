@@ -81,6 +81,16 @@ const result = compileStlib(archive.sources, {
 });
 ```
 
+### Archive constants a build sets: the MQTT library
+
+The bundled MQTT library (`libs/sources/mqtt/`) uses `globalConstants` on purpose, not as a workaround, and is the
+accepted exception to the plan below. Its ST sources size every STRING, and the `{external}` buffers that fill them,
+with `MQTT_STRING_LENGTH`, `MQTT_PAYLOAD_LENGTH` and `MQTT_KEY_LENGTH`; `library.json` gives their defaults (255,
+1025 and 2048), and the manifest records each such length as the constant's name. A program build passes its own
+values in `globalConstants`, which take priority over the archive's, so the same archive serves targets with
+different limits. The debug table resolves a `STRING(<NAME>)` member with the build's value of `<NAME>`. These
+constants are meant to be set per build and are not to be moved into `VAR_GLOBAL CONSTANT` sources.
+
 ### Problems with this workaround
 
 1. **Constants are not in the source code.** The embedded ST sources reference

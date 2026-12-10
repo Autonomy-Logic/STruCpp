@@ -144,6 +144,7 @@ function compileAndWrite({ sources, config, stlibPath, dependencies, sourcesDir 
     builtin: config.isBuiltin === true,
     dependencies,
     globalConstants: config.globalConstants,
+    headers: config.headers,
   });
 
   if (!result.success) {
@@ -458,6 +459,7 @@ export async function setup() {
   const oscatPath = resolve(libsDir, "oscat-basic.stlib");
   const softmotionPath = resolve(libsDir, "plcopen-softmotion.stlib");
   const stdFnPath = resolve(libsDir, "iec-std-functions.stlib");
+  const mqttPath = resolve(libsDir, "mqtt.stlib");
 
   await refreshAndLoadCompiler();
 
@@ -541,6 +543,21 @@ export async function setup() {
         "sm3_mc_blocks.st",      // CODESYS-compatible MC_* over the engine
       ],
       dependencies: [iecArchive],
+    });
+  }
+
+  if (existsSync(resolve(sourcesRoot, "mqtt"))) {
+    console.log("[rebuild-libs] Rebuilding mqtt.stlib...");
+    rebuildLibraryFromDisk({
+      libDirName: "mqtt",
+      stlibPath: mqttPath,
+      orderedSources: [
+        "mqtt_connection.st",
+        "mqtt_client.st",
+        "mqtt_publish.st",
+        "mqtt_subscribe.st",
+        "mqtt_unsubscribe.st",
+      ],
     });
   }
 

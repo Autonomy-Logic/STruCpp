@@ -217,6 +217,7 @@ Backward compatibility: an archive with `dependencies: []` and no chunk `headers
 
 - **iec-standard-fb.stlib**: IEC 61131-3 standard function blocks (TON, TOF, TP, CTU, CTD, CTUD, R_TRIG, F_TRIG, SR, RS) compiled from ST source
 - **oscat-basic.stlib**: OSCAT Basic library (373 functions, 164 FBs)
+- **mqtt.stlib**: MQTT 3.1.1 client function blocks (MQTT_CLIENT, MQTT_PUBLISH, MQTT_SUBSCRIBE, MQTT_UNSUBSCRIBE) and the MQTT_CONNECTION type, whose `{external}` code calls `openplc_mqtt.h` at version `1`, a header the program build provides; their STRING lengths are the `MQTT_STRING_LENGTH`, `MQTT_PAYLOAD_LENGTH` and `MQTT_KEY_LENGTH` constants (see `LIBRARY_GLOBAL_CONSTANTS.md`)
 
 ### Library Compilation
 

@@ -559,3 +559,29 @@ export interface StlibCompileResult {
  */
 export const HEADER_NAME_RE =
   /^(?!\.{1,2}(?:\/|$))[\w.+-]+(?:\/(?!\.{1,2}(?:\/|$))[\w.+-]+)*$/;
+
+/** A `headers` entry as a requirement: a bare name, or a name with its API version. */
+export function toHeaderRequirement(
+  entry: string | HeaderRequirement,
+): HeaderRequirement {
+  return typeof entry === "string" ? { name: entry } : entry;
+}
+
+/**
+ * Why `header` cannot be a library's header requirement, naming the entry, or `undefined` when it can: its name must
+ * match `HEADER_NAME_RE` and its version, when given, must not be blank.
+ */
+export function headerRequirementProblem(
+  header: HeaderRequirement,
+): string | undefined {
+  if (!HEADER_NAME_RE.test(header.name)) {
+    return (
+      `headers entry ${JSON.stringify(header.name)} is not a valid include filename: use a relative name without '.' ` +
+      `or '..' segments (allowed characters: alphanumerics, '.', '/', '-', '_', '+').`
+    );
+  }
+  if (header.version !== undefined && header.version.trim() === "") {
+    return `headers entry ${JSON.stringify(header.name)} has an empty version: omit it, or name the API version.`;
+  }
+  return undefined;
+}

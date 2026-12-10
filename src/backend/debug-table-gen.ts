@@ -354,9 +354,13 @@ export interface DebugTableGenOptions {
   /** MD5 to embed in the debug map. Caller computes over (program.st,
    *  strucpp version, projectModel) so the editor can detect staleness. */
   md5?: string;
+  /** The build's global constants, which give the capacity of a `STRING(<NAME>)` / `WSTRING(<NAME>)` leaf. */
+  globalConstants?: Record<string, number>;
 }
 
-const DEFAULTS: Required<Omit<DebugTableGenOptions, "md5">> = {
+const DEFAULTS: Required<
+  Omit<DebugTableGenOptions, "md5" | "globalConstants">
+> = {
   maxEntriesPerArray: 8000,
   configGlobalName: CONFIG_GLOBAL_NAME,
 };
@@ -386,6 +390,7 @@ export function generateDebugTable(
   const maxEntries = opts.maxEntriesPerArray ?? DEFAULTS.maxEntriesPerArray;
   const configGlobal = opts.configGlobalName ?? DEFAULTS.configGlobalName;
   const md5 = opts.md5 ?? "";
+  const globalConstants = opts.globalConstants ?? {};
 
   // Programs only live in the user AST (libraries don't ship PROGRAM blocks),
   // so we index them locally. Types and function blocks come from the symbol
@@ -587,18 +592,25 @@ export function generateDebugTable(
       // StringLeaf carrying its capacity's operations (runtime/include/debug_string_ops.hpp).
       if (
         (name === "STRING" || name === "WSTRING") &&
-        typeRef.maxLength !== undefined &&
-        typeRef.maxLength !== DISPATCH_STRING_CAPACITY
+        typeRef.maxLength !== undefined
       ) {
-        if (typeof typeRef.maxLength !== "number") {
+        const capacity =
+          typeof typeRef.maxLength === "number"
+            ? typeRef.maxLength
+            : Object.hasOwn(globalConstants, typeRef.maxLength)
+              ? globalConstants[typeRef.maxLength]
+              : undefined;
+        if (capacity === undefined) {
           skipped.push({
             path,
             reason: `declared ${name}(${typeRef.maxLength}): the debugger needs the length as a number`,
           });
           return;
         }
-        addLeaf(path, cppExpr, name, flags, typeRef.maxLength);
-        return;
+        if (capacity !== DISPATCH_STRING_CAPACITY) {
+          addLeaf(path, cppExpr, name, flags, capacity);
+          return;
+        }
       }
       addLeaf(path, cppExpr, name, flags);
       return;

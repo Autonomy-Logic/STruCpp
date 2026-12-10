@@ -10,6 +10,7 @@
  *   - identity (name, version, namespace)
  *   - human-readable description
  *   - the `isBuiltin` flag
+ *   - the headers the library's `{external}` code needs
  *   - block-level documentation prose (one entry per FUNCTION_BLOCK)
  *   - function-level documentation prose (one entry per FUNCTION)
  *
@@ -29,7 +30,12 @@
  * absent, and the caller falls back to its own constants.
  */
 
-import type { StlibArchive } from "./library-manifest.js";
+import {
+  headerRequirementProblem,
+  toHeaderRequirement,
+  type HeaderRequirement,
+  type StlibArchive,
+} from "./library-manifest.js";
 
 /**
  * Parsed shape of a `library.json` file.
@@ -61,6 +67,9 @@ export interface LibraryConfig {
    *  (e.g. OSCAT's STRING_LENGTH and LIST_LENGTH). Forwarded to
    *  compileStlib's `globalConstants` option. */
   globalConstants?: Record<string, number>;
+  /** Headers the library's `{external}` code needs, by name or as `{ name, version }`. Forwarded to compileStlib's
+   *  `headers` option. */
+  headers?: Array<string | HeaderRequirement>;
   /** Path (relative to the library's source directory) to a CODESYS
    *  binary library file (.lib for V2.3, .library for V3) that the build
    *  script should run through the codesys-importer instead of compiling
@@ -121,6 +130,9 @@ function validateLibraryConfig(raw: unknown, path: string): LibraryConfig {
   if (obj.globalConstants !== undefined) {
     config.globalConstants = validateGlobalConstants(obj.globalConstants, path);
   }
+  if (obj.headers !== undefined) {
+    config.headers = validateHeaders(obj.headers, path);
+  }
   if (obj.blocks !== undefined) {
     config.blocks = validateDocMap(obj.blocks, "blocks", path);
   }
@@ -147,6 +159,43 @@ function validateGlobalConstants(
     out[key] = v;
   }
   return out;
+}
+
+/** The `headers` array, each entry a header name or `{ name, version }` that `compileStlib` accepts. */
+function validateHeaders(
+  value: unknown,
+  path: string,
+): Array<string | HeaderRequirement> {
+  if (!Array.isArray(value)) {
+    throw new Error(`${path}: "headers" must be an array`);
+  }
+  return value.map((entry: unknown, i): string | HeaderRequirement => {
+    let header: string | HeaderRequirement;
+    if (typeof entry === "string") {
+      header = entry;
+    } else if (
+      typeof entry === "object" &&
+      entry !== null &&
+      !Array.isArray(entry) &&
+      typeof (entry as Record<string, unknown>).name === "string"
+    ) {
+      const { name, version } = entry as Record<string, unknown>;
+      if (version !== undefined && typeof version !== "string") {
+        throw new Error(`${path}: headers[${i}].version must be a string`);
+      }
+      header =
+        version === undefined
+          ? { name: name as string }
+          : { name: name as string, version };
+    } else {
+      throw new Error(
+        `${path}: headers[${i}] must be a header name or an object with a "name" field`,
+      );
+    }
+    const problem = headerRequirementProblem(toHeaderRequirement(header));
+    if (problem !== undefined) throw new Error(`${path}: ${problem}`);
+    return header;
+  });
 }
 
 function validateDocMap(

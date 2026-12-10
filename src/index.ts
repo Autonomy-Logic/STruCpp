@@ -1171,7 +1171,10 @@ export function compile(
       pipeline.ast,
       pipeline.projectModel,
       pipeline.symbolTables,
-      { md5: pipeline.mergedOptions.md5 ?? "" },
+      {
+        md5: pipeline.mergedOptions.md5 ?? "",
+        globalConstants: pipeline.mergedOptions.globalConstants ?? {},
+      },
     );
     debugTableCpp = dbg.debugTableCpp;
     debugMap = dbg.debugMap;

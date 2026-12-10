@@ -57,7 +57,7 @@ npm run test:coverage     # Coverage report (75% threshold)
 npm run lint              # Run ESLint
 npm run lint:fix          # Auto-fix lint issues
 npm run format            # Format with Prettier
-npm run format:check      # Prettier check (run in CI on main)
+npm run format:check      # Prettier check (run in CI)
 npm run typecheck         # Type-check without emit
 npm run check:purity      # Fails if src/ outside src/node/ uses Node-only APIs
 ```
@@ -92,6 +92,7 @@ ST Source → Lexer → Parser (CST) → AST Builder → Project Model → Symbo
 - `src/testing/` - Test model and parser for the ST testing framework
 - `src/project-model.ts` - CONFIGURATION/RESOURCE/TASK parsing
 - `src/runtime/include/` - Header-only C++ runtime library (IEC type wrappers)
+- `libs/sources/` - Sources of the bundled libraries (`iec-standard-fb`, `additional-function-blocks`, `oscat-basic`, `plcopen-softmotion`, `mqtt`, `iec-std-functions`), each with a `library.json`; `scripts/rebuild-libs.mjs` builds them into `libs/*.stlib`. `libs/sources/mqtt/openplc_mqtt.h` is a test copy of the OpenPLC Editor's MQTT client API header, byte-identical to it and never compiled into the archive
 - `tests/` - Test suite organized by compiler phase
 - `docs/` - Architecture, CLI, compliance, testing, and runtime documentation
 - `vscode-extension/` - VS Code extension (client, language server, own tests)
@@ -129,6 +130,6 @@ Supported features and known gaps are tracked in `docs/IEC_COMPLIANCE.md`.
 ## Testing
 
 - Unit tests: `npm test` (single file: `npx vitest run <path>`).
-- CI (`.github/workflows/ci.yml`) runs only on pushes and PRs to `main`: lint, `format:check`, typecheck, build, `test:coverage`, the `vscode-extension` tests and bundle, and a binary smoke test. A PR into `development` gets no CI, so run `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run build` and `npm run test:coverage` locally before opening it.
+- CI (`.github/workflows/ci.yml`) runs on pushes and PRs to `main` and `development`: lint, `format:check`, typecheck, build, `test:coverage`, the `vscode-extension` tests and bundle, and a binary smoke test. Run `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run build` and `npm run test:coverage` locally before opening a PR.
 - End-to-end: a compiled program run end to end. Existing suites compile ST to C++, build it with g++ and run the binary, for example `tests/integration/library-e2e.test.ts` and `tests/integration/xword-pointer-e2e.test.ts`. They require g++.
 - The developer's manual test is required for every demand.
