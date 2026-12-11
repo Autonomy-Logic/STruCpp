@@ -36,7 +36,7 @@ mkdir -p "$OUT"
 # reference into Cloudflare's email-obfuscation placeholder
 # ("@cyclonedx/[email protected]"), which made this script abort on
 # every run — invisibly, because the diagnostic was being sent to /dev/null.
-CDXGEN_VERSION="11.11.0"
+CDXGEN_VERSION="12.9.3"
 
 echo "==> Generating CycloneDX 1.6 SBOM (cdxgen ${CDXGEN_VERSION}, -t $TYPE) for ${NAME}@${VERSION:-unversioned}"
 # cdxgen can exceed Node's default ~2 GB heap on a large dependency graph (SIGABRT /

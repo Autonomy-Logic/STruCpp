@@ -686,12 +686,12 @@ test('security-archive: publishes and leaves no work directory behind', () => {
 
 // ===================== generate-sbom: CDXGEN_VERSION =====================
 
-test('generate-sbom: CDXGEN_VERSION is the 11.11.0 pin and npx runs it', () => {
+test('generate-sbom: CDXGEN_VERSION is the 12.9.3 pin and npx runs it', () => {
   const sh = readFileSync(join(SCRIPTS, 'generate-sbom.sh'), 'utf8');
   const pin = sh.match(/^CDXGEN_VERSION="([^"]*)"/m);
   assert.ok(pin, 'CDXGEN_VERSION is declared');
   assert.match(pin[1], /^\d+\.\d+\.\d+$/, 'exact version, no range or tag');
-  assert.equal(pin[1], '11.11.0');
+  assert.equal(pin[1], '12.9.3');
   assert.match(sh, /npx --yes "@cyclonedx\/cdxgen@\$\{CDXGEN_VERSION\}"/, 'npx runs the pinned package name');
   const npxLines = sh.split('\n').filter((l) => /^[^#]*\bnpx\b/.test(l));
   assert.ok(npxLines.length > 0);
