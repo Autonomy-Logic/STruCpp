@@ -3,7 +3,8 @@
 /**
  * Programs using the bundled MQTT library, built through `compile` with the build providing openplc_mqtt.h, linked by
  * g++ to the recording C1 of `tests/fixtures/mqtt/` and run: the CONNECTION handle and its slot, the RAM bound at the
- * class S lengths, a text over the build's limit reaching C1 at limit + 1, and one subscription per MQTT_SUBSCRIBE.
+ * class S lengths, a text over the build's limit reaching C1 at limit + 1, one subscription per MQTT_SUBSCRIBE, and
+ * the codes MQTT_SUBSCRIBE reports while it holds a subscription and when the hold ends.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as fs from "fs";
@@ -32,6 +33,92 @@ const CLASS_S = {
   MQTT_PAYLOAD_LENGTH: 257,
   MQTT_KEY_LENGTH: 64,
 };
+
+/** One call of MQTT_SUBSCRIBE: its EXECUTE input and what the recording C1 answers on that call. */
+interface SubscribeCall {
+  execute: boolean;
+  /** The code `subscription_poll` returns; OK by default. */
+  poll?: number;
+  /** The subscribed flag `subscription_poll` reports; TRUE by default. */
+  subscribed?: boolean;
+  /** The lost count `subscription_poll` reports; 0 by default. */
+  lost?: number;
+  /** What `receive_pop` returns; 0 by default. */
+  pop?: number;
+}
+
+/** MQTT_SUBSCRIBE's outputs after one call, with the `subscribe_start` and `subscription_poll` calls made so far. */
+interface SubscribeOutputs {
+  error: boolean;
+  errorId: number;
+  subscribed: boolean;
+  starts: number;
+  polls: number;
+}
+
+/** The outputs right after a successful `subscribe_start`, the `starts`-th, with `polls` polls made so far. */
+function started(starts: number, polls: number): SubscribeOutputs {
+  return { error: false, errorId: 0, subscribed: false, starts, polls };
+}
+
+/** The outputs of a call while the first subscription is held and subscribed, with `polls` polls made so far. */
+function held(
+  error: boolean,
+  errorId: number,
+  polls: number,
+): SubscribeOutputs {
+  return { error, errorId, subscribed: true, starts: 1, polls };
+}
+
+/** The program every MQTT_SUBSCRIBE call sequence runs: one client, enabled, and one subscriber driven by `go`. */
+const SUBSCRIBER_PROGRAM = `PROGRAM main
+  VAR
+    client1 : MQTT_CLIENT;
+    subscriber : MQTT_SUBSCRIBE;
+    go : BOOL;
+  END_VAR
+  client1(ENABLE := TRUE, BROKER := '10.0.0.5', TLS := FALSE);
+  subscriber(CLIENT := client1.CONNECTION, EXECUTE := go, TOPIC_FILTER := 'plant/+/cmd', QOS := 1);
+END_PROGRAM
+`;
+
+/**
+ * Returns a `main` that scripts the recording C1 and runs SUBSCRIBER_PROGRAM once per call, then prints
+ * `{"calls":[SubscribeOutputs...],"polledSubs":[...]}`.
+ */
+function subscriberCallsMain(calls: SubscribeCall[]): string {
+  const steps = calls
+    .map(
+      (c) =>
+        `  call(${c.execute}, ${c.poll ?? 0}, ${c.subscribed ?? true}, ${c.lost ?? 0}u, ${c.pop ?? 0});`,
+    )
+    .join("\n");
+  return `int main() {
+  strucpp::Program_MAIN program;
+  bool first = true;
+  auto call = [&](bool go, int poll, bool subscribed, uint32_t lost, int pop) {
+    recording_c1::subscription_poll_err = static_cast<openplc_mqtt_err>(poll);
+    recording_c1::subscription_subscribed = subscribed;
+    recording_c1::subscription_lost_count = lost;
+    recording_c1::receive_pop_result = pop;
+    program.GO = go;
+    program.run();
+    std::printf("%s{\\"error\\":%s,\\"errorId\\":%lld,\\"subscribed\\":%s,\\"starts\\":%d,\\"polls\\":%d}",
+                first ? "" : ",", program.SUBSCRIBER.ERROR.get() ? "true" : "false",
+                static_cast<long long>(program.SUBSCRIBER.ERROR_ID.get()),
+                program.SUBSCRIBER.SUBSCRIBED.get() ? "true" : "false", recording_c1::subscribe_count,
+                recording_c1::subscription_poll_count);
+    first = false;
+  };
+  std::printf("{\\"calls\\":[");
+${steps}
+  std::printf("],");
+  recording_c1::print_list("polledSubs", recording_c1::subscription_poll_subs, recording_c1::subscription_poll_count);
+  std::printf("}\\n");
+  return 0;
+}
+`;
+}
 
 describe.skipIf(!hasGpp)("the bundled MQTT library, built with g++", () => {
   let tempDir: string;
@@ -210,6 +297,111 @@ END_PROGRAM
 
     expect(runOnHost("mqtt_subscribe_edges", program, main)).toEqual({
       subscribeStartsAfterEdge: [1, 1, 2],
+    });
+  });
+
+  /** Runs SUBSCRIBER_PROGRAM over `calls` and returns MQTT_SUBSCRIBE's outputs after each call. */
+  function runSubscriberCalls(
+    testName: string,
+    calls: SubscribeCall[],
+  ): { calls: SubscribeOutputs[]; polledSubs: number[] } {
+    return runOnHost(
+      testName,
+      SUBSCRIBER_PROGRAM,
+      subscriberCallsMain(calls),
+    ) as {
+      calls: SubscribeOutputs[];
+      polledSubs: number[];
+    };
+  }
+
+  it("reports QUEUE_OVERFLOW on MQTT_SUBSCRIBE only on the calls where LOST_COUNT grows, ignores an edge meanwhile, and keeps an ending code until the next rising edge", () => {
+    const calls: SubscribeCall[] = [
+      { execute: true },
+      { execute: true, poll: 0, lost: 0 },
+      { execute: true, poll: 12, lost: 3 },
+      { execute: false, poll: 12, lost: 3 },
+      { execute: true, poll: 12, lost: 3 },
+      { execute: true, poll: 12, lost: 5 },
+      { execute: true, poll: 12, lost: 5 },
+    ];
+    const expected: SubscribeOutputs[] = [
+      started(1, 0),
+      held(false, 0, 1),
+      held(true, 12, 2),
+      held(false, 0, 3),
+      held(false, 0, 4),
+      held(true, 12, 5),
+      held(false, 0, 6),
+    ];
+    let starts = 1;
+    let polls = 6;
+    [14, 15, 19, 21].forEach((code, i) => {
+      if (i > 0) {
+        calls.push({ execute: true });
+        starts++;
+        expected.push(started(starts, polls));
+      }
+      polls++;
+      const ended = {
+        error: true,
+        errorId: code,
+        subscribed: false,
+        starts,
+        polls,
+      };
+      const lost = i === 0 ? 5 : 0;
+      for (let n = 0; n < 4; n++) {
+        calls.push({ execute: false, poll: code, subscribed: false, lost });
+        expected.push(ended);
+      }
+    });
+
+    expect(
+      runSubscriberCalls("mqtt_subscribe_overflow_event", calls).calls,
+    ).toEqual(expected);
+  });
+
+  it("reports TOO_LONG on MQTT_SUBSCRIBE on the call the poll first answers it and on a refused message only, then clears it while the subscription holds", () => {
+    expect(
+      runSubscriberCalls("mqtt_subscribe_too_long_event", [
+        { execute: true },
+        { execute: true, poll: 0 },
+        { execute: true, poll: 11 },
+        { execute: true, poll: 11 },
+        { execute: true, poll: 12, lost: 2 },
+        { execute: true, poll: 11, lost: 2 },
+        { execute: true, poll: 11, lost: 2, pop: -11 },
+        { execute: true, poll: 11, lost: 2 },
+      ]).calls,
+    ).toEqual([
+      started(1, 0),
+      held(false, 0, 1),
+      held(true, 11, 2),
+      held(false, 0, 3),
+      held(true, 12, 4),
+      held(true, 11, 5),
+      held(true, 11, 6),
+      held(false, 0, 7),
+    ]);
+  });
+
+  it("subscribes on a rising edge of EXECUTE that comes on the call the poll ends MQTT_SUBSCRIBE's hold with CONNECTION_LOST, showing the start's result, and polls the new handle on the next call", () => {
+    expect(
+      runSubscriberCalls("mqtt_subscribe_edge_on_end", [
+        { execute: true },
+        { execute: false, poll: 0 },
+        { execute: true, poll: 19, subscribed: false },
+        { execute: true, poll: 0 },
+      ]),
+    ).toEqual({
+      calls: [
+        { error: false, errorId: 0, subscribed: false, starts: 1, polls: 0 },
+        { error: false, errorId: 0, subscribed: true, starts: 1, polls: 1 },
+        { error: false, errorId: 0, subscribed: false, starts: 2, polls: 2 },
+        { error: false, errorId: 0, subscribed: true, starts: 2, polls: 3 },
+      ],
+      polledSubs: [1, 1, 2],
     });
   });
 });

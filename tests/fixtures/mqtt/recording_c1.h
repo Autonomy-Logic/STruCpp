@@ -4,7 +4,8 @@
  * A recording C1 (openplc_mqtt.h) for the MQTT library's g++ tests. openplc_mqtt_client_poll hands out slot 3 while
  * enabled and releases it to 0 when disabled; a started job stays busy. Each publish start and job poll is recorded
  * with the slot, and each publish start with the topic and payload lengths it received. Each subscribe start is
- * counted, and openplc_mqtt_subscription_poll answers what the test scripts.
+ * counted and hands out the next handle; openplc_mqtt_subscription_poll records the handle it polls and answers what
+ * the test scripts, and so does openplc_mqtt_receive_pop.
  */
 #pragma once
 
@@ -33,13 +34,23 @@ long long poll_slots[kMaxCalls];
 /** Number of openplc_mqtt_job_poll calls recorded. */
 int poll_count = 0;
 
-/** Number of openplc_mqtt_subscribe_start calls. */
+/** Number of openplc_mqtt_subscribe_start calls; the n-th call hands out handle n. */
 int subscribe_count = 0;
+
+/** The handle of each openplc_mqtt_subscription_poll call. */
+long long subscription_poll_subs[kMaxCalls];
+/** Number of openplc_mqtt_subscription_poll calls. */
+int subscription_poll_count = 0;
 
 /** The code openplc_mqtt_subscription_poll returns. */
 openplc_mqtt_err subscription_poll_err = OPENPLC_MQTT_ERR_OK;
 /** The subscribed flag openplc_mqtt_subscription_poll reports. */
 bool subscription_subscribed = false;
+/** The lost count openplc_mqtt_subscription_poll reports. */
+uint32_t subscription_lost_count = 0;
+
+/** What openplc_mqtt_receive_pop returns: 0 for no message, or a negative error code. */
+int receive_pop_result = 0;
 
 /** Prints `"name":[v0,v1,...]` for the first `count` values. */
 inline void print_list(const char *name, const long long *values, int count) {
@@ -77,10 +88,10 @@ openplc_mqtt_err openplc_mqtt_publish_start(uint8_t slot, const char *, size_t t
     return OPENPLC_MQTT_ERR_OK;
 }
 
-/** Counts the call and accepts every subscription as handle 1. */
+/** Counts the call and accepts the subscription, the n-th call as handle n. */
 openplc_mqtt_err openplc_mqtt_subscribe_start(uint8_t, const char *, size_t, uint8_t, uint8_t *sub_out) {
     recording_c1::subscribe_count++;
-    *sub_out = 1;
+    *sub_out = static_cast<uint8_t>(recording_c1::subscribe_count);
     return OPENPLC_MQTT_ERR_OK;
 }
 
@@ -98,13 +109,22 @@ openplc_mqtt_err openplc_mqtt_job_poll(uint8_t slot, uint16_t, openplc_mqtt_job_
     return OPENPLC_MQTT_ERR_OK;
 }
 
-/** Reports the scripted subscribed flag and returns the scripted code; by default not yet subscribed and OK. */
-openplc_mqtt_err openplc_mqtt_subscription_poll(uint8_t, uint8_t, openplc_mqtt_subscription_status *status_out) {
+/**
+ * Records the handle, reports the scripted subscribed flag and lost count, and returns the scripted code; by default
+ * not yet subscribed, nothing lost and OK.
+ */
+openplc_mqtt_err openplc_mqtt_subscription_poll(uint8_t, uint8_t sub, openplc_mqtt_subscription_status *status_out) {
+    if (recording_c1::subscription_poll_count < recording_c1::kMaxCalls)
+        recording_c1::subscription_poll_subs[recording_c1::subscription_poll_count] = sub;
+    recording_c1::subscription_poll_count++;
     status_out->subscribed = recording_c1::subscription_subscribed;
+    status_out->lost_count = recording_c1::subscription_lost_count;
     return recording_c1::subscription_poll_err;
 }
 
-/** Has no message to hand over. */
-int openplc_mqtt_receive_pop(uint8_t, uint8_t, char *, size_t, size_t *, uint8_t *, size_t, size_t *) { return 0; }
+/** Hands over no message and returns the scripted result, 0 by default. */
+int openplc_mqtt_receive_pop(uint8_t, uint8_t, char *, size_t, size_t *, uint8_t *, size_t, size_t *) {
+    return recording_c1::receive_pop_result;
+}
 
 }
