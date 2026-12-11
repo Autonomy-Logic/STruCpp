@@ -362,7 +362,7 @@ END_PROGRAM
     ).toEqual(expected);
   });
 
-  it("reports TOO_LONG on MQTT_SUBSCRIBE on the call the poll first answers it and on a refused message only, then clears it while the subscription holds", () => {
+  it("reports TOO_LONG on MQTT_SUBSCRIBE on every call the poll answers it, consecutive ones included, and on a refused message while the subscription holds", () => {
     expect(
       runSubscriberCalls("mqtt_subscribe_too_long_event", [
         { execute: true },
@@ -378,11 +378,11 @@ END_PROGRAM
       started(1, 0),
       held(false, 0, 1),
       held(true, 11, 2),
-      held(false, 0, 3),
+      held(true, 11, 3),
       held(true, 12, 4),
       held(true, 11, 5),
       held(true, 11, 6),
-      held(false, 0, 7),
+      held(true, 11, 7),
     ]);
   });
 
