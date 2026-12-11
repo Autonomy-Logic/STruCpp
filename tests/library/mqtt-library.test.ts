@@ -142,6 +142,33 @@ const HELP_STATEMENTS: Array<[string, RegExp]> = [
     /254 bytes of text and 1024 of payload on Runtime v4/,
   ],
   ["the refusal of a longer text", /refused with TOO_LONG/],
+  [
+    "the 13 label naming the jobs-in-flight limit",
+    /- 13 LIMIT_REACHED: [^\n]*jobs-in-flight/,
+  ],
+];
+
+/** The blocks that run one job per rising edge of EXECUTE and count against the jobs in flight of a connection. */
+const JOB_BLOCKS = ["MQTT_PUBLISH", "MQTT_UNSUBSCRIBE"];
+
+/** What the help of each of JOB_BLOCKS also states, as a label and a pattern. */
+const JOB_HELP_STATEMENTS: Array<[string, RegExp]> = [
+  [
+    "the BUSY rule",
+    /rising\s+edge\s+of\s+EXECUTE\s+while\s+BUSY\s+is\s+TRUE\s+is\s+ignored/,
+  ],
+  [
+    "the jobs-in-flight limit",
+    /32\s+on\s+Runtime\s+v4\s+and\s+4\s+on\s+microcontroller\s+boards/,
+  ],
+];
+
+/** What no block's help may state, as a label and a pattern. */
+const HELP_FORBIDDEN: Array<[string, RegExp]> = [
+  [
+    "no job on each rising edge of EXECUTE",
+    /on\s+each\s+rising\s+edge\s+of\s+EXECUTE/,
+  ],
 ];
 
 /** The CLIENT wiring the help of a job block states. */
@@ -164,7 +191,7 @@ function byName(vars: LibraryVarType[]): Record<string, Declared> {
   );
 }
 
-/** What the help of `name` fails to state: a variable, a code or one of the statements every block's help carries. */
+/** What the help of `name` gets wrong: a missing variable, code or statement it must carry, or a forbidden statement it carries. */
 function missingFromHelp(
   name: string,
   doc: string,
@@ -177,6 +204,12 @@ function missingFromHelp(
       .filter((code) => !new RegExp(`\\b${code}\\b`).test(doc))
       .map((code) => `code ${code}`),
     ...HELP_STATEMENTS.filter(([, pattern]) => !pattern.test(doc)).map(
+      ([label]) => label,
+    ),
+    ...(JOB_BLOCKS.includes(name) ? JOB_HELP_STATEMENTS : [])
+      .filter(([, pattern]) => !pattern.test(doc))
+      .map(([label]) => label),
+    ...HELP_FORBIDDEN.filter(([, pattern]) => pattern.test(doc)).map(
       ([label]) => label,
     ),
     ...(name !== "MQTT_CLIENT" && !CLIENT_WIRING.test(doc)
@@ -236,7 +269,7 @@ describe("the bundled MQTT library", () => {
         (v) => v.name,
       );
 
-      expect({
+      expect.soft({
         name,
         inputs: byName(fb.inputs),
         outputs: byName(fb.outputs),
