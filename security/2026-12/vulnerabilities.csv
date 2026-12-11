@@ -1,0 +1,16 @@
+severity,package,version,advisory,fixed_in,summary,url,aliases
+CRITICAL,cross-spawn,7.0.6,GHSA-ghv9-86vm-4v8m,7.1.0 | 6.0.7,cross-spawn: Command injection on Windows when spawning batch files,https://osv.dev/GHSA-ghv9-86vm-4v8m,CVE-2026-137199
+HIGH,uuid,8.3.2,GHSA-w5hq-g745-h8pq,11.1.1 | 12.0.1 | 13.0.1,uuid: Missing buffer bounds check in v3/v5/v6 when buf is provided,https://osv.dev/GHSA-w5hq-g745-h8pq,CVE-2026-41907 | CVE-2026-41988
+MODERATE,@vitest/mocker,3.2.7,GHSA-82fw-gwwq-j7x9,4.1.11 | 5.0.0-rc.2,Vitest: Path Traversal / Arbitrary File Read via @vitest/mocker Redirect Mock,https://osv.dev/GHSA-82fw-gwwq-j7x9,CVE-2026-84373
+MODERATE,@vitest/mocker,3.2.7,GHSA-qxg6-89mg-rqv8,4.1.12 | 5.0.3,Vitest: Code injection via unauthenticated manual mock registration,https://osv.dev/GHSA-qxg6-89mg-rqv8,CVE-2026-112949
+MODERATE,ajv,6.12.6,GHSA-2g4f-4pwh-qvx6,8.18.0 | 6.14.0,ajv has ReDoS when using `$data` option,https://osv.dev/GHSA-2g4f-4pwh-qvx6,CVE-2025-69873
+MODERATE,esbuild,0.24.2,GHSA-67mh-4wv8-2f99,0.25.0,esbuild enables any website to send any requests to the development server and read the response,https://osv.dev/GHSA-67mh-4wv8-2f99,
+MODERATE,glob,10.5.0 | 11.1.0,GHSA-3g3m-2fjr-6pw4,14.0.2 | 13.0.7,Glob: AbortSignal cancellation bypass allows post-timeout filesystem traversal,https://osv.dev/GHSA-3g3m-2fjr-6pw4,CVE-2026-118773
+MODERATE,minimatch,10.2.4 | 10.2.6 | 9.0.9,GHSA-g3hv-75wg-m249,11.0.1,minimatch has potential denial of service via globparts amplification,https://osv.dev/GHSA-g3hv-75wg-m249,CVE-2026-118764
+MODERATE,qs,6.15.0,GHSA-4mjr-xmp4-gh2g,6.16.0,qs: Denial of Service via Attacker Controlled isBuffer,https://osv.dev/GHSA-4mjr-xmp4-gh2g,CVE-2026-82417
+MODERATE,qs,6.15.0,GHSA-6pq8-jhm2-2vcw,6.16.1,qs : qs.stringify with arrayFormat 'comma' throws an uncaught TypeError on array elements carrying a non-callable own toString (DoS),https://osv.dev/GHSA-6pq8-jhm2-2vcw,CVE-2026-110816
+MODERATE,qs,6.15.0,GHSA-q8mj-m7cp-5q26,6.15.2,qs has a remotely triggerable DoS: qs.stringify crashes with TypeError on null/undefined entries in comma-format arrays when encodeValuesOnl,https://osv.dev/GHSA-q8mj-m7cp-5q26,CVE-2026-8723
+MODERATE,qs,6.15.0,GHSA-x5fp-wj9c-mxmx,6.16.0,qs array-limit bypass via bracket-key comma parsing,https://osv.dev/GHSA-x5fp-wj9c-mxmx,CVE-2026-82562
+MODERATE,vitest,3.2.7,GHSA-82fw-gwwq-j7x9,4.1.11 | 5.0.0-rc.2,Vitest: Path Traversal / Arbitrary File Read via @vitest/mocker Redirect Mock,https://osv.dev/GHSA-82fw-gwwq-j7x9,CVE-2026-84373
+MODERATE,yaml,2.8.2,GHSA-48c2-rrv3-qjmp,2.8.3 | 1.10.3,yaml is vulnerable to Stack Overflow via deeply nested YAML collections,https://osv.dev/GHSA-48c2-rrv3-qjmp,CVE-2026-33532
+LOW,esbuild,0.27.7,GHSA-g7r4-m6w7-qqqr,0.28.1,esbuild allows arbitrary file read when running the development server on Windows,https://osv.dev/GHSA-g7r4-m6w7-qqqr,
