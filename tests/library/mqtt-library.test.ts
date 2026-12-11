@@ -166,7 +166,7 @@ const JOB_HELP_STATEMENTS: Array<[string, RegExp]> = [
 /** What no block's help may state, as a label and a pattern. */
 const HELP_FORBIDDEN: Array<[string, RegExp]> = [
   [
-    "no job on each rising edge of EXECUTE",
+    "says 'on each rising edge of EXECUTE'",
     /on\s+each\s+rising\s+edge\s+of\s+EXECUTE/,
   ],
 ];
@@ -192,11 +192,7 @@ function byName(vars: LibraryVarType[]): Record<string, Declared> {
 }
 
 /** What the help of `name` gets wrong: a missing variable, code or statement it must carry, or a forbidden statement it carries. */
-function missingFromHelp(
-  name: string,
-  doc: string,
-  variables: string[],
-): string[] {
+function helpGaps(name: string, doc: string, variables: string[]): string[] {
   const codes = [...(C9_CODES[name] ?? []), 17, 18];
   return [
     ...variables.filter((v) => !doc.includes(v)),
@@ -269,23 +265,21 @@ describe("the bundled MQTT library", () => {
         (v) => v.name,
       );
 
-      expect.soft({
-        name,
-        inputs: byName(fb.inputs),
-        outputs: byName(fb.outputs),
-        inouts: byName(fb.inouts),
-        defaults,
-        missingFromHelp: missingFromHelp(
+      expect
+        .soft({
           name,
-          fb.documentation ?? "",
-          variables,
-        ),
-      }).toEqual({
-        name,
-        ...C3[name],
-        defaults: C3_DEFAULTS[name],
-        missingFromHelp: [],
-      });
+          inputs: byName(fb.inputs),
+          outputs: byName(fb.outputs),
+          inouts: byName(fb.inouts),
+          defaults,
+          helpGaps: helpGaps(name, fb.documentation ?? "", variables),
+        })
+        .toEqual({
+          name,
+          ...C3[name],
+          defaults: C3_DEFAULTS[name],
+          helpGaps: [],
+        });
     }
   });
 });
