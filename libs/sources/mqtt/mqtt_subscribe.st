@@ -22,7 +22,6 @@ FUNCTION_BLOCK MQTT_SUBSCRIBE
     ACTIVE : BOOL;
     SUB_SLOT : USINT;
     SUB : USINT;
-    POLL_PREV : DINT;
   END_VAR
   RECEIVED := FALSE;
   IF ACTIVE THEN
@@ -38,7 +37,7 @@ FUNCTION_BLOCK MQTT_SUBSCRIBE
         ACTIVE = false;
         ERROR = true;
         ERROR_ID = (int32_t)err;
-      } else if (err == OPENPLC_MQTT_ERR_TOO_LONG && POLL_PREV.get() != (int32_t)OPENPLC_MQTT_ERR_TOO_LONG) {
+      } else if (err == OPENPLC_MQTT_ERR_TOO_LONG) {
         ERROR = true;
         ERROR_ID = (int32_t)OPENPLC_MQTT_ERR_TOO_LONG;
       } else if (lost_grew) {
@@ -48,7 +47,6 @@ FUNCTION_BLOCK MQTT_SUBSCRIBE
         ERROR = false;
         ERROR_ID = 0;
       }
-      POLL_PREV = (int32_t)err;
       if (status.subscribed) {
         char topic[MQTT_STRING_LENGTH];
         char payload[MQTT_PAYLOAD_LENGTH];
@@ -75,7 +73,6 @@ FUNCTION_BLOCK MQTT_SUBSCRIBE
       SUB_SLOT = slot;
       SUB = sub;
       ACTIVE = err == OPENPLC_MQTT_ERR_OK;
-      POLL_PREV = (int32_t)OPENPLC_MQTT_ERR_OK;
       SUBSCRIBED = false;
       LOST_COUNT = 0;
       ERROR = err != OPENPLC_MQTT_ERR_OK;
