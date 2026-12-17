@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 /**
- * Programs using the bundled MQTT library, built through `compile` with the build providing openplc_mqtt.h, linked by
- * g++ to the recording C1 of `tests/fixtures/mqtt/` and run: the CONNECTION handle and its slot, the RAM bound at the
- * class S lengths, a text over the build's limit reaching C1 at limit + 1, one subscription per MQTT_SUBSCRIBE, and
- * the codes MQTT_SUBSCRIBE reports while it holds a subscription and when the hold ends.
+ * Programs using the bundled MQTT library, built through `compile` with the build providing openplc_mqtt.h: the
+ * debug table of an MQTT_CLIENT instance; and, linked by g++ to the recording client API (openplc_mqtt.h) of
+ * `tests/fixtures/mqtt/` and run, the CONNECTION handle and its slot, the RAM bound at the class S lengths, a text
+ * over the build's limit reaching the client API at limit + 1, one subscription per MQTT_SUBSCRIBE, and the codes
+ * MQTT_SUBSCRIBE reports while it holds a subscription and when the hold ends.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as fs from "fs";
@@ -18,11 +19,11 @@ import { compileAndRunStandalone, createPCH, hasGpp } from "./test-helpers.js";
 
 const STLIB_PATH = path.resolve(__dirname, "../../libs/mqtt.stlib");
 
-/** The C17 test copy of openplc_mqtt.h, which the generated code includes. */
+/** The directory of openplc_mqtt.h, which the generated code includes. */
 const MQTT_HEADER_DIR = path.resolve(__dirname, "../../libs/sources/mqtt");
 
-/** The recording C1, `recording_c1.h`. */
-const RECORDING_C1_DIR = path.resolve(__dirname, "../fixtures/mqtt");
+/** The directory of the recording client API (openplc_mqtt.h), `recording_client_api.h`. */
+const RECORDING_CLIENT_API_DIR = path.resolve(__dirname, "../fixtures/mqtt");
 
 /** The header a build with the MQTT client provides. */
 const PROVIDED_HEADERS = [{ name: "openplc_mqtt.h", version: "1" }];
@@ -34,7 +35,17 @@ const CLASS_S = {
   MQTT_KEY_LENGTH: 64,
 };
 
-/** One call of MQTT_SUBSCRIBE: its EXECUTE input and what the recording C1 answers on that call. */
+/** The Runtime v4 lengths, as a build passes them. */
+const RUNTIME_V4 = {
+  MQTT_STRING_LENGTH: 255,
+  MQTT_PAYLOAD_LENGTH: 1025,
+  MQTT_KEY_LENGTH: 2048,
+};
+
+/**
+ * One call of MQTT_SUBSCRIBE: its EXECUTE input and what the recording client API (openplc_mqtt.h) answers on that
+ * call.
+ */
 interface SubscribeCall {
   execute: boolean;
   /** The code `subscription_poll` returns; OK by default. */
@@ -83,8 +94,8 @@ END_PROGRAM
 `;
 
 /**
- * Returns a `main` that scripts the recording C1 and runs SUBSCRIBER_PROGRAM once per call, then prints
- * `{"calls":[SubscribeOutputs...],"polledSubs":[...]}`.
+ * Returns a `main` that scripts the recording client API (openplc_mqtt.h) and runs SUBSCRIBER_PROGRAM once per call,
+ * then prints `{"calls":[SubscribeOutputs...],"polledSubs":[...]}`.
  */
 function subscriberCallsMain(calls: SubscribeCall[]): string {
   const steps = calls
@@ -97,28 +108,75 @@ function subscriberCallsMain(calls: SubscribeCall[]): string {
   strucpp::Program_MAIN program;
   bool first = true;
   auto call = [&](bool go, int poll, bool subscribed, uint32_t lost, int pop) {
-    recording_c1::subscription_poll_err = static_cast<openplc_mqtt_err>(poll);
-    recording_c1::subscription_subscribed = subscribed;
-    recording_c1::subscription_lost_count = lost;
-    recording_c1::receive_pop_result = pop;
+    recording_client_api::subscription_poll_err = static_cast<openplc_mqtt_err>(poll);
+    recording_client_api::subscription_subscribed = subscribed;
+    recording_client_api::subscription_lost_count = lost;
+    recording_client_api::receive_pop_result = pop;
     program.GO = go;
     program.run();
     std::printf("%s{\\"error\\":%s,\\"errorId\\":%lld,\\"subscribed\\":%s,\\"starts\\":%d,\\"polls\\":%d}",
                 first ? "" : ",", program.SUBSCRIBER.ERROR.get() ? "true" : "false",
                 static_cast<long long>(program.SUBSCRIBER.ERROR_ID.get()),
-                program.SUBSCRIBER.SUBSCRIBED.get() ? "true" : "false", recording_c1::subscribe_count,
-                recording_c1::subscription_poll_count);
+                program.SUBSCRIBER.SUBSCRIBED.get() ? "true" : "false", recording_client_api::subscribe_count,
+                recording_client_api::subscription_poll_count);
     first = false;
   };
   std::printf("{\\"calls\\":[");
 ${steps}
   std::printf("],");
-  recording_c1::print_list("polledSubs", recording_c1::subscription_poll_subs, recording_c1::subscription_poll_count);
+  recording_client_api::print_list("polledSubs", recording_client_api::subscription_poll_subs, recording_client_api::subscription_poll_count);
   std::printf("}\\n");
   return 0;
 }
 `;
 }
+
+describe("the bundled MQTT library in the debug table", () => {
+  it("gives an MQTT_CLIENT instance no debug leaf, Entry or warning for PASSWORD and CLIENT_KEY, and keeps BROKER and USERNAME", () => {
+    const result = compile(
+      `PROGRAM main
+  VAR
+    client1 : MQTT_CLIENT;
+  END_VAR
+  client1(ENABLE := TRUE, BROKER := '10.0.0.5', USERNAME := 'plc', PASSWORD := 'Mq-pass-184');
+END_PROGRAM
+
+CONFIGURATION Config0
+  RESOURCE Res0 ON PLC
+    TASK task0(INTERVAL := T#20ms, PRIORITY := 1);
+    PROGRAM instance0 WITH task0 : main;
+  END_RESOURCE
+END_CONFIGURATION
+`,
+      {
+        libraries: [loadStlibFromFile(STLIB_PATH)],
+        providedHeaders: PROVIDED_HEADERS,
+        globalConstants: RUNTIME_V4,
+      },
+    );
+    const credentials = /PASSWORD|CLIENT_KEY/;
+
+    expect({
+      errors: result.errors.map((e) => e.message),
+      leaves: (result.debugMap?.leaves ?? [])
+        .map((l) => l.path)
+        .filter((p) =>
+          /^INSTANCE0\.CLIENT1\.(BROKER|USERNAME|PASSWORD|CLIENT_KEY)$/.test(p),
+        ),
+      entries: (result.debugTableCpp ?? "")
+        .split("\n")
+        .filter((line) => credentials.test(line)),
+      warnings: result.warnings
+        .map((w) => w.message)
+        .filter((m) => credentials.test(m)),
+    }).toEqual({
+      errors: [],
+      leaves: ["INSTANCE0.CLIENT1.BROKER", "INSTANCE0.CLIENT1.USERNAME"],
+      entries: [],
+      warnings: [],
+    });
+  });
+});
 
 describe.skipIf(!hasGpp)("the bundled MQTT library, built with g++", () => {
   let tempDir: string;
@@ -136,8 +194,8 @@ describe.skipIf(!hasGpp)("the bundled MQTT library, built with g++", () => {
   });
 
   /**
-   * Builds `program` against the MQTT library with `globalConstants`, links it to the recording C1 and `main`, runs it
-   * and returns what it prints, parsed as JSON.
+   * Builds `program` against the MQTT library with `globalConstants`, links it to the recording client API
+   * (openplc_mqtt.h) and `main`, runs it and returns what it prints, parsed as JSON.
    */
   function runOnHost(
     testName: string,
@@ -158,8 +216,8 @@ describe.skipIf(!hasGpp)("the bundled MQTT library, built with g++", () => {
       headerCode: result.headerCode,
       cppCode: result.cppCode,
       testName,
-      extraIncludes: [MQTT_HEADER_DIR, RECORDING_C1_DIR],
-      mainCode: `#include "recording_c1.h"\n${main}`,
+      extraIncludes: [MQTT_HEADER_DIR, RECORDING_CLIENT_API_DIR],
+      mainCode: `#include "recording_client_api.h"\n${main}`,
     });
     return JSON.parse(stdout);
   }
@@ -189,11 +247,11 @@ END_PROGRAM
   program.run();
   handles[1] = program.HANDLE.get();
   std::printf("{");
-  recording_c1::print_list("connection", handles, 2);
+  recording_client_api::print_list("connection", handles, 2);
   std::printf(",");
-  recording_c1::print_list("publishStart", recording_c1::publish_slots, recording_c1::publish_count);
+  recording_client_api::print_list("publishStart", recording_client_api::publish_slots, recording_client_api::publish_count);
   std::printf(",");
-  recording_c1::print_list("jobPoll", recording_c1::poll_slots, recording_c1::poll_count);
+  recording_client_api::print_list("jobPoll", recording_client_api::poll_slots, recording_client_api::poll_count);
   std::printf("}\\n");
   return 0;
 }
@@ -229,7 +287,7 @@ END_PROGRAM
     expect(sizes.subscribe).toBeLessThan(sizes.client);
   });
 
-  it("hands C1 a 200-byte topic as 129 bytes in a build with MQTT_STRING_LENGTH 129, one byte over the limit, never cut to it", () => {
+  it("hands the client API a 200-byte topic as 129 bytes in a build with MQTT_STRING_LENGTH 129, one byte over the limit, never cut to it", () => {
     const longTopic = "t".repeat(200);
     const program = `PROGRAM main
   VAR
@@ -245,7 +303,7 @@ END_PROGRAM
   strucpp::Program_MAIN program;
   program.run();
   std::printf("{");
-  recording_c1::print_list("topicLength", recording_c1::publish_topic_lengths, recording_c1::publish_count);
+  recording_client_api::print_list("topicLength", recording_client_api::publish_topic_lengths, recording_client_api::publish_count);
   std::printf("}\\n");
   return 0;
 }
@@ -272,24 +330,24 @@ END_PROGRAM
     const main = `int main() {
   strucpp::Program_MAIN program;
   long long starts[3];
-  recording_c1::subscription_subscribed = true;
+  recording_client_api::subscription_subscribed = true;
   program.GO = true;
   program.run();
-  starts[0] = recording_c1::subscribe_count;
+  starts[0] = recording_client_api::subscribe_count;
   program.GO = false;
   program.run();
   program.GO = true;
   program.run();
-  starts[1] = recording_c1::subscribe_count;
-  recording_c1::subscription_subscribed = false;
-  recording_c1::subscription_poll_err = OPENPLC_MQTT_ERR_CONNECTION_LOST;
+  starts[1] = recording_client_api::subscribe_count;
+  recording_client_api::subscription_subscribed = false;
+  recording_client_api::subscription_poll_err = OPENPLC_MQTT_ERR_CONNECTION_LOST;
   program.GO = false;
   program.run();
   program.GO = true;
   program.run();
-  starts[2] = recording_c1::subscribe_count;
+  starts[2] = recording_client_api::subscribe_count;
   std::printf("{");
-  recording_c1::print_list("subscribeStartsAfterEdge", starts, 3);
+  recording_client_api::print_list("subscribeStartsAfterEdge", starts, 3);
   std::printf("}\\n");
   return 0;
 }

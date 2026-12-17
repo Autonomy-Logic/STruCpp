@@ -35,8 +35,8 @@ const PAYLOAD: Declared = { type: "STRING", maxLength: "MQTT_PAYLOAD_LENGTH" };
 const KEY: Declared = { type: "STRING", maxLength: "MQTT_KEY_LENGTH" };
 const HANDLE: Declared = { type: "MQTT_CONNECTION" };
 
-/** The C3 interface of each block: inputs, outputs and in-outs, by name. */
-const C3: Record<
+/** The interface of each block: inputs, outputs and in-outs, by name. */
+const BLOCK_INTERFACE: Record<
   string,
   {
     inputs: Record<string, Declared>;
@@ -104,8 +104,8 @@ const C3: Record<
   },
 };
 
-/** The C3 input defaults, by block; written values compared without case. */
-const C3_DEFAULTS: Record<string, Record<string, string>> = {
+/** The input defaults, by block; written values compared without case. */
+const BLOCK_INPUT_DEFAULTS: Record<string, Record<string, string>> = {
   MQTT_CLIENT: {
     PORT: "0",
     TLS: "TRUE",
@@ -119,8 +119,8 @@ const C3_DEFAULTS: Record<string, Record<string, string>> = {
   MQTT_UNSUBSCRIBE: {},
 };
 
-/** The C9 codes each block's help names besides 17 and 18, which every block reports. */
-const C9_CODES: Record<string, number[]> = {
+/** The error codes each block's help names besides 17 and 18, which every block reports. */
+const BLOCK_ERROR_CODES: Record<string, number[]> = {
   MQTT_CLIENT: [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 16, 19, 20, 21],
   MQTT_PUBLISH: [10, 11, 13, 15, 19, 21],
   MQTT_SUBSCRIBE: [10, 11, 12, 13, 14, 15, 19, 21],
@@ -171,6 +171,22 @@ const HELP_FORBIDDEN: Array<[string, RegExp]> = [
   ],
 ];
 
+/** What MQTT_CLIENT's help also states, as a label and a pattern. */
+const CLIENT_HELP_STATEMENTS: Array<[string, RegExp]> = [
+  [
+    "a password with an empty USERNAME ending with INVALID_INPUT (21)",
+    /- PASSWORD \(STRING\):[^\n]*empty\s+USERNAME[^\n]*INVALID_INPUT \(21\)/,
+  ],
+  [
+    "CLIENT_KEY's 2,048-character limit on Runtime v4 with CLIENT_KEY_MISMATCH (6)",
+    /- CLIENT_KEY \(STRING\):[^\n]*2,048\s+characters\s+on\s+Runtime\s+v4[^\n]*CLIENT_KEY_MISMATCH \(6\)/,
+  ],
+  [
+    "BUSY TRUE for a single call with CONNECTED unchanged on Runtime v4",
+    /- BUSY \(BOOL\):[^\n]*On\s+Runtime\s+v4[^\n]*single\s+call[^\n]*CONNECTED\s+unchanged/,
+  ],
+];
+
 /** The CLIENT wiring the help of a job block states. */
 const CLIENT_WIRING = /CLIENT := client1\.CONNECTION|wire from CONNECTION to CLIENT/;
 
@@ -193,7 +209,7 @@ function byName(vars: LibraryVarType[]): Record<string, Declared> {
 
 /** What the help of `name` gets wrong: a missing variable, code or statement it must carry, or a forbidden statement it carries. */
 function helpGaps(name: string, doc: string, variables: string[]): string[] {
-  const codes = [...(C9_CODES[name] ?? []), 17, 18];
+  const codes = [...(BLOCK_ERROR_CODES[name] ?? []), 17, 18];
   return [
     ...variables.filter((v) => !doc.includes(v)),
     ...codes
@@ -202,6 +218,9 @@ function helpGaps(name: string, doc: string, variables: string[]): string[] {
     ...HELP_STATEMENTS.filter(([, pattern]) => !pattern.test(doc)).map(
       ([label]) => label,
     ),
+    ...(name === "MQTT_CLIENT" ? CLIENT_HELP_STATEMENTS : [])
+      .filter(([, pattern]) => !pattern.test(doc))
+      .map(([label]) => label),
     ...(JOB_BLOCKS.includes(name) ? JOB_HELP_STATEMENTS : [])
       .filter(([, pattern]) => !pattern.test(doc))
       .map(([label]) => label),
@@ -215,7 +234,7 @@ function helpGaps(name: string, doc: string, variables: string[]): string[] {
 }
 
 describe("the bundled MQTT library", () => {
-  it("ships MQTT 1.0.0 with the four blocks and MQTT_CONNECTION on the C3 interface, sized by named constants, requiring openplc_mqtt.h@1, each block documented", () => {
+  it("ships MQTT 1.0.0 with the four blocks and MQTT_CONNECTION on the block interface, sized by named constants, requiring openplc_mqtt.h@1, each block documented", () => {
     const archive = mqttArchive();
     const { manifest } = archive;
 
@@ -258,7 +277,7 @@ describe("the bundled MQTT library", () => {
       const fb = manifest.functionBlocks.find((b) => b.name === name)!;
       const defaults = Object.fromEntries(
         fb.inputs
-          .filter((v) => v.name in (C3_DEFAULTS[name] ?? {}))
+          .filter((v) => v.name in (BLOCK_INPUT_DEFAULTS[name] ?? {}))
           .map((v) => [v.name, (v.initialValue ?? "").toUpperCase()]),
       );
       const variables = [...fb.inputs, ...fb.outputs, ...fb.inouts].map(
@@ -276,8 +295,8 @@ describe("the bundled MQTT library", () => {
         })
         .toEqual({
           name,
-          ...C3[name],
-          defaults: C3_DEFAULTS[name],
+          ...BLOCK_INTERFACE[name],
+          defaults: BLOCK_INPUT_DEFAULTS[name],
           helpGaps: [],
         });
     }
