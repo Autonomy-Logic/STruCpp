@@ -129,6 +129,14 @@ export function attachAttributes(
   return unreadable;
 }
 
+/** Whether `attributes` holds an attribute named `name`, compared without case; any value is ignored. */
+function hasAttribute(
+  attributes: readonly { name: string }[] | undefined,
+  name: string,
+): boolean {
+  return attributes?.some((a) => a.name.toLowerCase() === name) ?? false;
+}
+
 /**
  * Whether an enumeration's members must be written qualified (`Type#Member`), as CODESYS requires for a type
  * declared under `{attribute 'qualified_only'}`.
@@ -136,7 +144,15 @@ export function attachAttributes(
 export function isQualifiedOnly(
   attributes: readonly { name: string }[] | undefined,
 ): boolean {
-  return (
-    attributes?.some((a) => a.name.toLowerCase() === "qualified_only") ?? false
-  );
+  return hasAttribute(attributes, "qualified_only");
+}
+
+/**
+ * Whether a variable or structure field is declared under `{attribute 'no_debug'}`, which keeps it and everything
+ * inside it out of the debug table and the retain blob.
+ */
+export function isNoDebug(
+  attributes: readonly { name: string }[] | undefined,
+): boolean {
+  return hasAttribute(attributes, "no_debug");
 }

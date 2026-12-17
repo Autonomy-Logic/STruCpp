@@ -208,7 +208,7 @@ edges on `CU` and `CD` leave `CV` unchanged. CODESYS does not document that case
 | Feature | Status | Notes |
 |---------|--------|-------|
 | Nested comments `(* (* *) *)` | Supported | Arbitrary nesting depth |
-| Pragmas `{...}` | Supported | Including `{external}` for inline C++; CODESYS `{attribute 'name' [:= 'value']}` pragmas attach to the declaration that follows them (POU, method, property, interface, type, variable block, variable, structure field or enumeration value; only whitespace, comments and other pragmas in between). Library manifests keep them on every exported declaration except variable blocks and enumeration values, which manifests do not record. Only `instance_paths` (see Instance paths) and `qualified_only` (the enumeration's members must be written `E#M`) change how the code compiles |
+| Pragmas `{...}` | Supported | Including `{external}` for inline C++; CODESYS `{attribute 'name' [:= 'value']}` pragmas attach to the declaration that follows them (POU, method, property, interface, type, variable block, variable, structure field or enumeration value; only whitespace, comments and other pragmas in between). Library manifests keep them on every exported declaration except variable blocks and enumeration values, which manifests do not record. Only `instance_paths` (see Instance paths), `qualified_only` (the enumeration's members must be written `E#M`) and `no_debug` change the output: `no_debug` on a variable or structure field keeps it, and everything inside it, out of the debug table and the retain blob |
 | Inline C++ | Supported | Via `{external ...}` pragma blocks |
 | Inline function calls | Supported | Via `{call ...}` pragma |
 | Global constants (`-D`) | Supported | CLI `-D NAME=VALUE`, emits `constexpr` |
