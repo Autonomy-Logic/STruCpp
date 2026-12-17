@@ -155,6 +155,44 @@ END_CONFIGURATION
     expect(cpp).toContain("&g_config.INSTANCE0.NOTE");
   });
 
+  it("registers a member declared STRING(<NAME>) with the build constant's value, and skips it when the build has no value", () => {
+    const source = `
+FUNCTION_BLOCK Holder
+  VAR_OUTPUT
+    msg : STRING(MSG_LEN);
+  END_VAR
+END_FUNCTION_BLOCK
+
+PROGRAM main
+  VAR
+    h : Holder;
+  END_VAR
+  h();
+END_PROGRAM
+
+CONFIGURATION Config0
+  RESOURCE Res0 ON PLC
+    TASK task0(INTERVAL := T#20ms, PRIORITY := 1);
+    PROGRAM instance0 WITH task0 : main;
+  END_RESOURCE
+END_CONFIGURATION
+`;
+    const sized = compile(source, { globalConstants: { MSG_LEN: 40 } });
+    expect(sized.errors).toEqual([]);
+    expect(
+      sized.debugMap!.leaves.find((l) => l.path === "INSTANCE0.H.MSG")?.type,
+    ).toBe("STRING");
+    expect(sized.debugTableCpp!).toMatch(/<40>[^\n]*\/\/ INSTANCE0\.H\.MSG$/m);
+
+    const unsized = compile(source);
+    expect(
+      unsized.debugMap!.leaves.find((l) => l.path === "INSTANCE0.H.MSG"),
+    ).toBeUndefined();
+    expect(unsized.warnings.map((w) => w.message)).toContain(
+      "INSTANCE0.H.MSG is not debuggable: declared STRING(MSG_LEN): the debugger needs the length as a number",
+    );
+  });
+
   it("emits valid C++ source with the expected pointer expressions", () => {
     const result = compile(simpleBlinkSource);
     const cpp = result.debugTableCpp!;
@@ -1243,4 +1281,126 @@ PROGRAM P VAR d : D; END_VAR END_PROGRAM${CONFIG}`,
       "I.D.Y",
     ]);
   });
+});
+
+describe("the no_debug attribute", () => {
+  /** A configuration running Main as instance0, with `globals` as its VAR_GLOBAL declarations. */
+  const configuration = (globals = "") => `
+CONFIGURATION Config0
+${globals ? `  VAR_GLOBAL\n${globals}  END_VAR\n` : ""}  RESOURCE Res0 ON PLC
+    TASK task0(INTERVAL := T#20ms, PRIORITY := 1);
+    PROGRAM instance0 WITH task0 : Main;
+  END_RESOURCE
+END_CONFIGURATION`;
+
+  /** A declaration kind, a source whose hidden variables are named *SECRET*, and the leaves and retained paths left. */
+  interface Row {
+    kind: string;
+    source: string;
+    leaves: string[];
+    retained: string[];
+  }
+
+  const rows: Row[] = [
+    {
+      kind: "a PROGRAM variable, an array in a RETAIN block",
+      source: `PROGRAM Main
+  VAR RETAIN
+    boots : DINT;
+    {attribute 'no_debug'}
+    secret : ARRAY[0..2] OF DINT;
+  END_VAR
+  VAR
+    live : INT;
+  END_VAR
+  live := live + 1;
+END_PROGRAM${configuration()}`,
+      leaves: ["INSTANCE0.BOOTS @0,0", "INSTANCE0.LIVE @0,1"],
+      retained: ["INSTANCE0.BOOTS"],
+    },
+    {
+      kind: "a VAR_GLOBAL declaration naming two variables",
+      source: `PROGRAM Main
+  VAR
+    live : INT;
+  END_VAR
+  live := live + 1;
+END_PROGRAM${configuration(`    grun : BOOL;
+    {attribute 'no_debug'}
+    gsecret, gsecret2 : INT;
+    gcount : INT;
+`)}`,
+      leaves: ["GRUN @0,0", "GCOUNT @0,1", "INSTANCE0.LIVE @1,0"],
+      retained: [],
+    },
+    {
+      kind: "a member of the unit's own FUNCTION_BLOCK, a STRING with a named length the build has no value for",
+      source: `FUNCTION_BLOCK Vault
+  VAR_INPUT
+    user : INT;
+    {attribute 'no_debug'}
+    secret : STRING(SECRET_LEN);
+  END_VAR
+  VAR_OUTPUT
+    ok : BOOL;
+  END_VAR
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+  VAR
+    v : Vault;
+  END_VAR
+  v();
+END_PROGRAM${configuration()}`,
+      leaves: ["INSTANCE0.V.USER @0,0", "INSTANCE0.V.OK @0,1"],
+      retained: [],
+    },
+    {
+      kind: "a structure field, the attribute name in mixed case",
+      source: `TYPE Login : STRUCT
+  user : INT;
+  {attribute 'No_Debug'}
+  secret : DINT;
+  port : INT;
+END_STRUCT END_TYPE
+
+PROGRAM Main
+  VAR
+    creds : Login;
+  END_VAR
+END_PROGRAM${configuration()}`,
+      leaves: ["INSTANCE0.CREDS.USER @0,0", "INSTANCE0.CREDS.PORT @0,1"],
+      retained: [],
+    },
+  ];
+
+  it.each(rows)(
+    "keeps $kind out of the debug map, the Entry table, the retain table and the warnings, and the other leaves consecutive",
+    ({ source, leaves, retained }) => {
+      const result = compile(source);
+      const secret = /SECRET/i;
+
+      expect({
+        errors: result.errors.map((e) => e.message),
+        leaves: (result.debugMap?.leaves ?? []).map(
+          (l) => `${l.path} @${l.arrayIdx},${l.elemIdx}`,
+        ),
+        retained: (result.debugMap?.retainVars ?? []).map((v) => v.path),
+        entries: (result.debugTableCpp ?? "")
+          .split("\n")
+          .filter((line) => secret.test(line)),
+        warnings: result.warnings
+          .map((w) => w.message)
+          .filter((m) => secret.test(m)),
+        programKeepsIt: secret.test(`${result.headerCode}\n${result.cppCode}`),
+      }).toEqual({
+        errors: [],
+        leaves,
+        retained,
+        entries: [],
+        warnings: [],
+        programKeepsIt: true,
+      });
+    },
+  );
 });

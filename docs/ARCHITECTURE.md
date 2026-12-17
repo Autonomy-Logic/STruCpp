@@ -203,7 +203,7 @@ A consumer includes only the headers of the chunks it uses. With `providedHeader
 - `HMI_FILL (library my-lib) needs hmi_core.h version 1, but this build provides hmi_core.h version 2` (or `... without a version`)
 - `SCREEN_COUNT (library screens) needs library hmi-widgets 1.2.0 (>=1.2.0 <2.0.0), which this build does not provide` (or `..., but this build provides hmi-widgets 2.0.0`)
 
-POUs the unit does not use are never checked, so a PLC build can use the plain POUs of a library that also has HMI POUs; a name that only matches another kind of symbol (a variable named like a library block) does not count as a use. Test builds and `wholeLibraries` leave out the chunks a build cannot satisfy instead of failing. Without `providedHeaders` the environment is not stated and headers are not checked (the behaviour before this option existed); a library's own compile does not check them, its chunks carry them on.
+POUs the unit does not use are never checked, so a PLC build can use the plain POUs of a library that also has HMI POUs; a name that only matches another kind of symbol (a variable named like a library block) does not count as a use. Test builds and `wholeLibraries` leave out the chunks a build cannot satisfy instead of failing. Without `providedHeaders` the environment is not stated and headers are not checked (the behaviour before this option existed), except in a test build, which then provides no header and leaves out every chunk that needs one, so a test build that loads every bundled library still compiles; a library's own compile does not check them, its chunks carry them on.
 
 Versions: a library satisfies a recorded version when it is semver compatible with it (same major, same minor while the major is 0, not older; other version strings match exactly). A header version names an API revision and matches exactly; a header required without a version is satisfied at any version.
 
@@ -217,6 +217,7 @@ Backward compatibility: an archive with `dependencies: []` and no chunk `headers
 
 - **iec-standard-fb.stlib**: IEC 61131-3 standard function blocks (TON, TOF, TP, CTU, CTD, CTUD, R_TRIG, F_TRIG, SR, RS) compiled from ST source
 - **oscat-basic.stlib**: OSCAT Basic library (373 functions, 164 FBs)
+- **mqtt.stlib**: MQTT 3.1.1 client function blocks (MQTT_CLIENT, MQTT_PUBLISH, MQTT_SUBSCRIBE, MQTT_UNSUBSCRIBE) and the MQTT_CONNECTION type, whose `{external}` code calls `openplc_mqtt.h` at version `1`, a header the program build provides; their STRING lengths are the `MQTT_STRING_LENGTH`, `MQTT_PAYLOAD_LENGTH` and `MQTT_KEY_LENGTH` constants (see `LIBRARY_GLOBAL_CONSTANTS.md`)
 
 ### Library Compilation
 

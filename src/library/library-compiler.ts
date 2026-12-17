@@ -13,7 +13,10 @@ import type {
   StlibArchive,
 } from "./library-manifest.js";
 import { transpileILSource } from "../il/il-transpiler.js";
-import { HEADER_NAME_RE } from "./library-manifest.js";
+import {
+  headerRequirementProblem,
+  toHeaderRequirement,
+} from "./library-manifest.js";
 import { compile } from "../index.js";
 import { buildChunks } from "./library-chunks.js";
 import { functionBlockLookup } from "../semantic/fb-lineage.js";
@@ -745,13 +748,6 @@ function findDuplicateExports(manifest: LibraryManifest): string[] {
 
 type LibError = { message: string; file?: string; line?: number };
 
-/** A header option entry as a requirement: a bare name, or a name with its API version. */
-function toHeaderRequirement(
-  entry: string | HeaderRequirement,
-): HeaderRequirement {
-  return typeof entry === "string" ? { name: entry } : entry;
-}
-
 /** Headers a `headers` attribute names, checked against the library's own; `undefined` without the attribute. */
 function headersAttribute(
   attributes: readonly Attribute[] | undefined,
@@ -1303,17 +1299,8 @@ export function compileStlib(
 ): StlibCompileResult {
   const headers = (options.headers ?? []).map(toHeaderRequirement);
   for (const header of headers) {
-    if (!HEADER_NAME_RE.test(header.name)) {
-      throw new TypeError(
-        `headers entry ${JSON.stringify(header.name)} is not a valid include filename: use a relative name without '.' ` +
-          `or '..' segments (allowed characters: alphanumerics, '.', '/', '-', '_', '+').`,
-      );
-    }
-    if (header.version !== undefined && header.version.trim() === "") {
-      throw new TypeError(
-        `headers entry ${JSON.stringify(header.name)} has an empty version: omit it, or name the API version.`,
-      );
-    }
+    const problem = headerRequirementProblem(header);
+    if (problem !== undefined) throw new TypeError(problem);
   }
   const headerVersions: Record<string, string> = {};
   for (const header of headers)

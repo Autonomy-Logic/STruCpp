@@ -156,7 +156,9 @@ function referencesChunk(
  *
  * Test builds bypass the shake: every chunk of every archive is
  * declared reachable so the test harness sees the full symbol set
- * regardless of what the source AST happens to reference. Libraries named
+ * regardless of what the source AST happens to reference; without
+ * `providedHeaders` they provide no header, so chunks that need one are
+ * left out. Libraries named
  * in `wholeLibraries` are reachable whole, with what their chunks depend on.
  * With `instancePaths` in external mode, the host-owned programs, configurations
  * and non-CONSTANT top-level globals, which are not emitted, reach nothing.
@@ -181,7 +183,11 @@ function collectUsedSymbols(
       requirementIndex.resolve(library, chunk).requirements,
       {
         libraries: archives,
-        ...(providedHeaders !== undefined ? { providedHeaders } : {}),
+        ...(providedHeaders !== undefined
+          ? { providedHeaders }
+          : includeEverything
+            ? { providedHeaders: [] }
+            : {}),
       },
     );
     unmetCache.set(key, unmet);
@@ -1171,7 +1177,10 @@ export function compile(
       pipeline.ast,
       pipeline.projectModel,
       pipeline.symbolTables,
-      { md5: pipeline.mergedOptions.md5 ?? "" },
+      {
+        md5: pipeline.mergedOptions.md5 ?? "",
+        globalConstants: pipeline.mergedOptions.globalConstants ?? {},
+      },
     );
     debugTableCpp = dbg.debugTableCpp;
     debugMap = dbg.debugMap;

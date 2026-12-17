@@ -27,6 +27,7 @@ import type {
   StructDefinition,
   VarDeclaration,
 } from "../frontend/ast.js";
+import { isNoDebug } from "../frontend/attributes.js";
 import type { ProjectModel } from "../project-model.js";
 import { getProjectNamespace } from "../project-model.js";
 import type { SymbolTables } from "../semantic/symbol-table.js";
@@ -354,9 +355,13 @@ export interface DebugTableGenOptions {
   /** MD5 to embed in the debug map. Caller computes over (program.st,
    *  strucpp version, projectModel) so the editor can detect staleness. */
   md5?: string;
+  /** The build's global constants, which give the capacity of a `STRING(<NAME>)` / `WSTRING(<NAME>)` leaf. */
+  globalConstants?: Record<string, number>;
 }
 
-const DEFAULTS: Required<Omit<DebugTableGenOptions, "md5">> = {
+const DEFAULTS: Required<
+  Omit<DebugTableGenOptions, "md5" | "globalConstants">
+> = {
   maxEntriesPerArray: 8000,
   configGlobalName: CONFIG_GLOBAL_NAME,
 };
@@ -386,6 +391,7 @@ export function generateDebugTable(
   const maxEntries = opts.maxEntriesPerArray ?? DEFAULTS.maxEntriesPerArray;
   const configGlobal = opts.configGlobalName ?? DEFAULTS.configGlobalName;
   const md5 = opts.md5 ?? "";
+  const globalConstants = opts.globalConstants ?? {};
 
   // Programs only live in the user AST (libraries don't ship PROGRAM blocks),
   // so we index them locally. Types and function blocks come from the symbol
@@ -587,18 +593,25 @@ export function generateDebugTable(
       // StringLeaf carrying its capacity's operations (runtime/include/debug_string_ops.hpp).
       if (
         (name === "STRING" || name === "WSTRING") &&
-        typeRef.maxLength !== undefined &&
-        typeRef.maxLength !== DISPATCH_STRING_CAPACITY
+        typeRef.maxLength !== undefined
       ) {
-        if (typeof typeRef.maxLength !== "number") {
+        const capacity =
+          typeof typeRef.maxLength === "number"
+            ? typeRef.maxLength
+            : Object.hasOwn(globalConstants, typeRef.maxLength)
+              ? globalConstants[typeRef.maxLength]
+              : undefined;
+        if (capacity === undefined) {
           skipped.push({
             path,
             reason: `declared ${name}(${typeRef.maxLength}): the debugger needs the length as a number`,
           });
           return;
         }
-        addLeaf(path, cppExpr, name, flags, typeRef.maxLength);
-        return;
+        if (capacity !== DISPATCH_STRING_CAPACITY) {
+          addLeaf(path, cppExpr, name, flags, capacity);
+          return;
+        }
       }
       addLeaf(path, cppExpr, name, flags);
       return;
@@ -747,6 +760,7 @@ export function generateDebugTable(
     // `fbName` declares these members, so it owns both mangling collisions.
     if (interfaceVars.length > 0) {
       for (const v of interfaceVars) {
+        if (isNoDebug(v.declaration.attributes)) continue;
         visitTypeRef(
           `${path}.${v.name.toUpperCase()}`,
           `${cppExpr}.${libraryMemberCppName(v, fbName)}`,
@@ -775,6 +789,7 @@ export function generateDebugTable(
           });
         }
         for (const v of localsToWalk) {
+          if (isNoDebug(v.declaration.attributes)) continue;
           visitTypeRef(
             `${path}.${v.name.toUpperCase()}`,
             `${cppExpr}.${libraryMemberCppName(v, fbName)}`,
@@ -794,6 +809,7 @@ export function generateDebugTable(
           // Fold the block's own CONSTANT / RETAIN qualifiers into every instance.
           const memberFlags = applyBlockFlags(flags, block);
           for (const fieldDecl of block.declarations) {
+            if (isNoDebug(fieldDecl.attributes)) continue;
             for (const fieldName of fieldDecl.names) {
               visitTypeRef(
                 `${path}.${fieldName.toUpperCase()}`,
@@ -819,6 +835,7 @@ export function generateDebugTable(
     // introduce or clear the bit — it only inherits whatever the declaration
     // that named the struct carried.
     for (const fieldDecl of def.fields) {
+      if (isNoDebug(fieldDecl.attributes)) continue;
       for (const fieldName of fieldDecl.names) {
         visitTypeRef(
           `${path}.${fieldName.toUpperCase()}`,
@@ -933,6 +950,7 @@ export function generateDebugTable(
     flags: number,
     ownerTypeName?: string,
   ): void => {
+    if (isNoDebug(decl.attributes)) return;
     for (const varName of decl.names) {
       visitTypeRef(
         `${path}.${varName.toUpperCase()}`,
@@ -961,6 +979,7 @@ export function generateDebugTable(
     for (const block of config.varBlocks) {
       if (block.blockType !== "VAR_GLOBAL") continue;
       for (const decl of block.declarations) {
+        if (isNoDebug(decl.attributes)) continue;
         for (const varName of decl.names) {
           // File-scope singletons are deduped by name; mirror that here so the
           // debug table doesn't emit duplicate entries for a shared global.

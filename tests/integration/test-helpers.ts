@@ -5,7 +5,7 @@
  * to avoid redundant header parsing across ~120 g++ invocations.
  */
 
-import { execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -318,8 +318,7 @@ export function runE2ETestPipeline(
 
     const binaryPath = path.join(tempDir, 'test_runner');
 
-    const gppCommand = [
-      'g++',
+    const gppArgs = [
       `-std=${CXX_STD}`,
       `-I${RUNTIME_INCLUDE_PATH}`,
       `-I${TEST_RUNTIME_PATH}`,
@@ -328,10 +327,10 @@ export function runE2ETestPipeline(
       path.join(tempDir, 'generated.cpp'),
       '-o',
       binaryPath,
-    ].join(' ');
+    ];
 
     try {
-      execSync(gppCommand, { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], env: cxxEnv });
+      execFileSync('g++', gppArgs, { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], env: cxxEnv });
     } catch (err: unknown) {
       const execErr = err as { stderr?: string; message?: string };
       throw new Error(
