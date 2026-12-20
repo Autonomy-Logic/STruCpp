@@ -137,7 +137,7 @@ import {
 // =============================================================================
 
 /** `__VLA_<rank>D_<ElementType>`, the AST builder's name for an `ARRAY [*]`. */
-/** Defined by each POU unit before the header: the shared globals are then declared, not defined. */
+/** Defined by POU units before the header: shared globals are declared extern there. */
 const EXTERN_GLOBALS_MACRO = "STRUCPP_EXTERN_GLOBALS";
 
 const VLA_TYPE_NAME = /^__VLA_(\d+)D_(.+)$/;
@@ -3185,8 +3185,7 @@ export class CodeGenerator {
     this.emitHeader(
       "// Shared VAR_GLOBAL storage: one file-scope GlobalVar<V> (value + mutex) per global.",
     );
-    // A POU unit only names the globals, so it sees declarations: defining them there
-    // makes every unit emit all their initialisers. Chunked (library) output keeps one form.
+    // POU units: extern declarations; other units: inline definitions. Chunked output: definitions only.
     const declarationsOnly = this.options.emitChunkMarkers !== true;
     const definitions: string[] = [];
     if (declarationsOnly) this.emitHeader(`#ifdef ${EXTERN_GLOBALS_MACRO}`);

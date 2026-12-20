@@ -5,9 +5,8 @@
 /**
  * STruC++ Runtime - Sequential Function Chart types
  *
- * SFC_STEP and SFC_ACTION are types of the language, known to the compiler
- * without a declaration. Member names follow the compiler's member mangling:
- * the IEC member `_X` is `_X_` here, because C libraries define `_X` as a macro.
+ * Built-in SFC_STEP and SFC_ACTION. Member `_X` is mangled to `_X_` (a ctype.h
+ * macro).
  */
 
 #pragma once
@@ -17,7 +16,7 @@
 
 namespace strucpp {
 
-/** A step. X: active in this cycle. T: time since activation. _X: active in the next cycle. */
+/** Step. X: active this cycle; T: time since activation; _X: active next cycle. */
 struct SFC_STEP {
     IEC_BOOL X{};
     IEC_TIME T{};
@@ -28,7 +27,7 @@ struct SFC_STEP {
 
 using IEC_SFC_STEP = SFC_STEP;
 
-/** The state of an action. X: executed in this cycle. _X: active. The rest serves the stored qualifiers. */
+/** Action state. X: executed this cycle; _X: active; other members: stored-qualifier state. */
 struct SFC_ACTION {
     IEC_BOOL X{};
     IEC_BOOL _X_{};

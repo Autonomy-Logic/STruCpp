@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2025 Autonomy®
 /**
- * Shared globals across separately compiled units: a POU unit sees declarations only, the host unit defines them,
- * and a configuration object constructed after them in the host unit reads their initial values.
+ * Shared globals across units: POU units declare, the host unit defines; a configuration object built later in the
+ * host unit reads their initial values.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import * as fs from "fs";

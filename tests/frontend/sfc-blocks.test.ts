@@ -1,7 +1,4 @@
-/**
- * SFC action and transition blocks: written inside their POU or in a file of their own under
- * `{attribute 'sfc_parent' := '<POU>'}`, and compiled as functions over the parent's variables.
- */
+/** SFC blocks, inline or standalone with `sfc_parent`, compiled as functions over the parent's variables. */
 
 import { describe, it, expect } from "vitest";
 import { compile } from "../../src/index.js";
@@ -59,15 +56,15 @@ describe("SFC blocks", () => {
       "Done.st": TRANSITION_FILE,
     });
     expect(result.errors.map((e) => e.message)).toEqual([]);
-    // A block receives its own variables and those of the block it calls.
+    // Own variables plus those of the called block.
     expect(result.headerCode).toContain(
       "IEC_BOOL SFCBLOCK_MIXER_OPEN(IEC_BOOL& VALVE, IEC_INT& COUNT, IEC_BOOL& ACTION);",
     );
     expect(result.cppCode).toContain("SFCBLOCK_MIXER_BUMP(COUNT);");
     expect(result.cppCode).toContain("if (SFCBLOCK_MIXER_DONE(FILLING)) {");
-    // `_X` is a macro of newlib's ctype.h, so the member is renamed where it is named.
+    // `_X` (ctype.h macro) is mangled.
     expect(result.cppCode).toContain("FILLING.X = FILLING._X_;");
-    // SFC_STEP is a type of the language: the runtime header defines it, the unit does not.
+    // SFC_STEP comes from the runtime header, not the unit.
     expect(result.headerCode).toContain('#include "iec_sfc.hpp"');
     expect(result.headerCode).not.toContain("struct SFC_STEP");
     const redeclared = build(

@@ -130,19 +130,16 @@ export interface CompilationUnit extends ASTNode {
   sfcBlocks?: SfcBlockDeclaration[];
 }
 
-/**
- * SFC action or transition block. It has no variables of its own: its body reads and writes the variables of the
- * POU it belongs to. A transition block's name is its BOOL result variable.
- */
+/** SFC action or transition block: no own variables, uses its POU's. Transition name = BOOL result variable. */
 export interface SfcBlockDeclaration extends ASTNode {
   kind: "SfcBlockDeclaration";
   /** CODESYS attribute pragmas written right before the declaration. */
   attributes?: Attribute[];
   blockKind: "action" | "transition";
   name: string;
-  /** The POU the block was written inside. A block in its own file names it with the `sfc_parent` attribute. */
+  /** Enclosing POU, or the `sfc_parent` attribute value for a standalone block. */
   parentPou?: string;
-  /** Variables local to one run of the block. The IL conversion writes them; they must be plain `VAR`. */
+  /** Temporaries written by the IL conversion; plain `VAR` only. */
   varBlocks?: VarBlock[];
   body: Statement[];
 }
@@ -346,7 +343,7 @@ export interface TypeDeclaration extends ASTNode {
   /** CODESYS attribute pragmas written right before the declaration. */
   attributes?: Attribute[];
   name: string;
-  /** A type of the language itself, defined by the runtime headers: no code is generated for it. */
+  /** Built-in type defined by the runtime headers; no code generated. */
   builtin?: boolean;
   definition: TypeDefinition;
   /**

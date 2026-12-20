@@ -439,7 +439,7 @@ export class ASTBuilder {
   /** SFC blocks met so far in this unit, at top level or inside a POU. */
   private sfcBlocks: SfcBlockDeclaration[] = [];
 
-  /** Collect the ACTION and TRANSITION blocks under `children`; `parent` is the POU they were written inside. */
+  /** Collects ACTION and TRANSITION blocks under `children`; `parent`: enclosing POU. */
   private collectSfcBlocks(children: CstChildren, parent?: string): void {
     const kinds = [
       ["action", children.actionBlockDeclaration],

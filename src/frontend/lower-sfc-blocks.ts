@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2025 Autonomy®
 /**
- * SFC action and transition blocks.
- *
- * A block has no variables of its own: its body reads and writes the variables of the PROGRAM or FUNCTION_BLOCK it
- * belongs to. It is written inside that POU, or in a file of its own under `{attribute 'sfc_parent' := '<POU>'}`.
- *
- * Each block is lowered to a function that receives the parent variables it uses (its own and those of the blocks it
- * calls) as VAR_IN_OUT, constants as VAR_INPUT, and each call `Block()` is rewritten to pass them. An action returns
- * nothing useful; a transition returns BOOL through its own name, FALSE when never assigned.
+ * SFC action and transition blocks, inside their PROGRAM/FUNCTION_BLOCK or standalone under
+ * `{attribute 'sfc_parent' := '<POU>'}`. Lowered to functions: used parent variables (transitively through called
+ * blocks) as VAR_IN_OUT, constants as VAR_INPUT; calls rewritten to pass them. Transition: BOOL result, default FALSE.
  */
 
 import type { CompileError, SourceSpan } from "../types.js";
@@ -28,16 +23,16 @@ import type {
 } from "./ast.js";
 import { walkAST } from "../ast-utils.js";
 
-/** The attribute a block in its own file names its parent POU with. */
+/** Attribute naming a standalone block's parent POU. */
 export const SFC_PARENT_ATTRIBUTE = "sfc_parent";
 
-/** Types the SFC runtime structures use: declared for a unit that names them and does not declare them itself. */
+/** Types used by the SFC runtime structures, declared when a unit uses them without declaring them. */
 export const SFC_TYPE_NAMES: readonly string[] = ["SFC_STEP", "SFC_ACTION"];
 
 /**
- * ST source of the SFC runtime types. A step: `X` active in this cycle, `T` time since activation, `_X` active in the
- * next cycle, `_T` clock at activation, `_FIRST` first cycle of an activation. An action: `X` executed in this
- * cycle, `_X` active, `_STORED`/`_SD`/`_SL` latches of the stored qualifiers, `_SD_T`/`_SL_T` clock when SD or SL began.
+ * ST source of the SFC runtime types. Step: `X` active this cycle, `T` time since activation, `_X` active next cycle,
+ * `_T` activation clock, `_FIRST` first active cycle. Action: `X` executed this cycle, `_X` active,
+ * `_STORED`/`_SD`/`_SL` stored-qualifier latches, `_SD_T`/`_SL_T` SD/SL start clock.
  */
 export const SFC_TYPES_SOURCE = `TYPE SFC_STEP : STRUCT
   X : BOOL;
@@ -78,7 +73,7 @@ interface LiftedBlock {
   uses: Set<string>;
   /** Upper-cased sibling blocks the body calls. */
   calls: Set<string>;
-  /** Upper-cased parent variables the function receives: its own and those of every block it calls. */
+  /** Upper-cased parent variables passed in: its own and those of every called block. */
   variables: Set<string>;
 }
 
@@ -101,7 +96,7 @@ function errorAt(span: SourceSpan, message: string): CompileError {
   return error;
 }
 
-/** One error per declaration that takes the name of a built-in SFC type. */
+/** One error per declaration named after a built-in SFC type. */
 export function redeclaredSfcTypes(
   units: readonly CompilationUnit[],
 ): CompileError[] {
@@ -122,7 +117,7 @@ export function redeclaredSfcTypes(
     );
 }
 
-/** Whether any variable or type of `units` uses a built-in SFC type. */
+/** Whether `units` use a built-in SFC type. */
 export function needsSfcTypes(units: readonly CompilationUnit[]): boolean {
   const wanted = new Set(SFC_TYPE_NAMES);
   if (
@@ -232,9 +227,7 @@ function argument(name: string, span: SourceSpan): Argument {
   return { kind: "Argument", sourceSpan: span, name, isOutput: false, value };
 }
 
-/**
- * Lower the SFC blocks of one parent POU. Returns the functions that replace them.
- */
+/** Lowers the SFC blocks of one parent POU to functions. */
 function lowerParent(
   pou: ParentPou,
   blocks: SfcBlockDeclaration[],
@@ -317,7 +310,7 @@ function lowerParent(
     }
   }
 
-  // Each block receives the variables of every block it reaches; a call cycle is refused.
+  // Variables propagate along block calls; call cycles are refused.
   const resolved = new Set<string>();
   const visiting = new Set<string>();
   const resolve = (upper: string): Set<string> => {
@@ -404,7 +397,7 @@ function lowerParent(
     );
 
     if (block.blockKind === "transition") {
-      // The transition's name is its result variable, as in a function.
+      // Transition name = result variable.
       const own = block.name.toUpperCase();
       for (const statement of block.body) {
         walkAST(statement, (node) => {
@@ -436,8 +429,8 @@ function lowerParent(
 }
 
 /**
- * Replace the SFC blocks of `unit` by functions and rewrite the calls to them. Mutates `unit`; a unit with no block
- * is untouched. Returns the blocks that name no POU of the unit, name clashes and call cycles.
+ * Replaces the SFC blocks of `unit` by functions and rewrites their calls (mutates `unit`). Returns orphan blocks,
+ * name clashes and call cycles.
  */
 export function lowerSfcBlocks(unit: CompilationUnit): CompileError[] {
   const blocks = unit.sfcBlocks ?? [];

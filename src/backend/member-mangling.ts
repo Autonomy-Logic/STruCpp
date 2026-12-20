@@ -75,7 +75,7 @@ export interface MemberManglingContext {
   methodNames?: ReadonlySet<string> | undefined;
 }
 
-/** Member names that newlib's `ctype.h` defines as macros, so the C++ member cannot keep them. */
+/** Member names defined as macros by newlib's `ctype.h`. */
 const C_LIBRARY_MACRO_NAMES: ReadonlySet<string> = new Set([
   "_U",
   "_L",

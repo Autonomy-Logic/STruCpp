@@ -124,10 +124,7 @@ export class STParser extends CstParser {
     this.CONSUME(tokens.END_PROGRAM);
   });
 
-  /**
-   * SFC action block: `ACTION name [:] statements END_ACTION`. Written inside a PROGRAM or FUNCTION_BLOCK, or at top
-   * level under `{attribute 'sfc_parent' := '<POU>'}`.
-   */
+  /** SFC action block: `ACTION name [:] statements END_ACTION`, inside a POU or top level with `sfc_parent`. */
   public actionBlockDeclaration = this.RULE("actionBlockDeclaration", () => {
     this.CONSUME(tokens.ACTION);
     this.SUBRULE(this.identifierOrKeyword);
@@ -143,9 +140,7 @@ export class STParser extends CstParser {
     this.CONSUME(tokens.END_ACTION);
   });
 
-  /**
-   * SFC transition block: `TRANSITION name [:] statements END_TRANSITION`. Its name is its BOOL result variable.
-   */
+  /** SFC transition block: `TRANSITION name [:] statements END_TRANSITION`; name = BOOL result. */
   public transitionBlockDeclaration = this.RULE(
     "transitionBlockDeclaration",
     () => {
@@ -1206,10 +1201,7 @@ export class STParser extends CstParser {
     );
   }
 
-  /**
-   * At `ACTION name` or `TRANSITION name`: two names in a row start no statement, so a variable called Action or
-   * Transition is still an ordinary name.
-   */
+  /** At `ACTION name` / `TRANSITION name` (two identifiers); `Action`/`Transition` alone stay identifiers. */
   private isSfcBlockAhead(keyword: TokenType): boolean {
     return (
       this.LA(1).tokenType === keyword &&
