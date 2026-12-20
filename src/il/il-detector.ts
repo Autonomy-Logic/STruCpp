@@ -239,6 +239,13 @@ export function extractPOURegions(source: string): ExtractPOURegionsResult {
       const pouMasked = upperMasked.substring(pouStart, closeStart);
       const lastEndVarIdx = pouMasked.lastIndexOf("END_VAR");
 
+      // SFC blocks written inside the POU come before its body: the body starts after the last of them.
+      let blocksEnd = -1;
+      for (const blockClose of ["END_ACTION", "END_TRANSITION"]) {
+        const idx = pouMasked.lastIndexOf(blockClose);
+        if (idx >= 0) blocksEnd = Math.max(blocksEnd, idx + blockClose.length);
+      }
+
       // Compute the POU's start line for diagnostic positioning.
       const pouStartLine = source.substring(0, pouStart).split("\n").length;
 
@@ -263,7 +270,7 @@ export function extractPOURegions(source: string): ExtractPOURegionsResult {
       }
 
       // Skip past "END_VAR" and any trailing whitespace/newline
-      let bodyStart = lastEndVarIdx + "END_VAR".length;
+      let bodyStart = Math.max(lastEndVarIdx + "END_VAR".length, blocksEnd);
       const afterEndVar = source.substring(pouStart + bodyStart, closeStart);
       const nlMatch = afterEndVar.match(/^[^\S\n]*\n?/);
       if (nlMatch) bodyStart += nlMatch[0].length;
@@ -275,10 +282,13 @@ export function extractPOURegions(source: string): ExtractPOURegionsResult {
         .substring(0, pouStart + bodyStart)
         .split("\n").length;
 
+      // With blocks inside, the region is the body alone, so converting a block never touches text
+      // this region replaces.
+      const nested = blocksEnd >= 0;
       regions.push({
-        startOffset: pouStart,
+        startOffset: nested ? pouStart + bodyStart : pouStart,
         endOffset: closeEnd,
-        headerText,
+        headerText: nested ? "" : headerText,
         bodyText,
         closingText,
         bodyStartLine,
@@ -288,6 +298,38 @@ export function extractPOURegions(source: string): ExtractPOURegionsResult {
       // Advance past this POU so the outer scan continues after END_*.
       openRe.lastIndex = closeEnd;
     }
+  }
+
+  // SFC blocks: `ACTION name` or `TRANSITION name` alone on a line, up to the END_ keyword. A block has
+  // no declarations of its own, so its body starts after the header line (or after a VAR block, if any).
+  const blockRe =
+    /^[ \t]*(ACTION|TRANSITION)[ \t]+\w+[ \t]*:?[ \t]*(?:\r?\n|$)/gim;
+  let block: RegExpExecArray | null;
+  while ((block = blockRe.exec(upperMasked)) !== null) {
+    const closeText = `END_${block[1]!}`;
+    const headerEnd = block.index + block[0].length;
+    const closeMatch = new RegExp(`\\b${closeText}\\b`).exec(
+      upperMasked.substring(headerEnd),
+    );
+    if (!closeMatch) break;
+    const closeStart = headerEnd + closeMatch.index;
+    const closeEnd = closeStart + closeText.length;
+    const lastEndVar = upperMasked
+      .substring(headerEnd, closeStart)
+      .lastIndexOf("END_VAR");
+    const bodyStart =
+      lastEndVar < 0 ? headerEnd : headerEnd + lastEndVar + "END_VAR".length;
+    const bodyText = source.substring(bodyStart, closeStart);
+    regions.push({
+      startOffset: block.index,
+      endOffset: closeEnd,
+      headerText: source.substring(block.index, bodyStart),
+      bodyText,
+      closingText: source.substring(closeStart, closeEnd),
+      bodyStartLine: source.substring(0, bodyStart).split("\n").length,
+      isIL: isILBody(bodyText),
+    });
+    blockRe.lastIndex = closeEnd;
   }
 
   // Sort by start offset (POUs may be found out of order due to separate searches)

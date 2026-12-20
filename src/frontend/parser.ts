@@ -67,6 +67,14 @@ export class STParser extends CstParser {
             GATE: () => this.LA(1).tokenType === tokens.TYPE,
           },
           {
+            ALT: () => this.SUBRULE(this.actionBlockDeclaration),
+            GATE: () => this.isSfcBlockAhead(tokens.ACTION),
+          },
+          {
+            ALT: () => this.SUBRULE(this.transitionBlockDeclaration),
+            GATE: () => this.isSfcBlockAhead(tokens.TRANSITION),
+          },
+          {
             ALT: () => this.SUBRULE(this.configurationDeclaration),
             GATE: () => this.LA(1).tokenType === tokens.CONFIGURATION,
           },
@@ -92,13 +100,69 @@ export class STParser extends CstParser {
     this.CONSUME(tokens.PROGRAM);
     this.CONSUME(tokens.Identifier);
     this.MANY(() => {
-      this.SUBRULE(this.varBlock);
+      this.OR({
+        DEF: [
+          {
+            ALT: () => this.SUBRULE(this.varBlock),
+            GATE: () => this.isVarBlockAhead(),
+          },
+          {
+            ALT: () => this.SUBRULE(this.actionBlockDeclaration),
+            GATE: () => this.isSfcBlockAhead(tokens.ACTION),
+          },
+          {
+            ALT: () => this.SUBRULE(this.transitionBlockDeclaration),
+            GATE: () => this.isSfcBlockAhead(tokens.TRANSITION),
+          },
+        ],
+        IGNORE_AMBIGUITIES: true,
+      });
     });
     this.OPTION(() => {
       this.SUBRULE(this.statementList);
     });
     this.CONSUME(tokens.END_PROGRAM);
   });
+
+  /**
+   * SFC action block: `ACTION name [:] statements END_ACTION`. Written inside a PROGRAM or FUNCTION_BLOCK, or at top
+   * level under `{attribute 'sfc_parent' := '<POU>'}`.
+   */
+  public actionBlockDeclaration = this.RULE("actionBlockDeclaration", () => {
+    this.CONSUME(tokens.ACTION);
+    this.SUBRULE(this.identifierOrKeyword);
+    this.OPTION(() => {
+      this.CONSUME(tokens.Colon);
+    });
+    this.MANY(() => {
+      this.SUBRULE(this.varBlock);
+    });
+    this.OPTION2(() => {
+      this.SUBRULE(this.statementList);
+    });
+    this.CONSUME(tokens.END_ACTION);
+  });
+
+  /**
+   * SFC transition block: `TRANSITION name [:] statements END_TRANSITION`. Its name is its BOOL result variable.
+   */
+  public transitionBlockDeclaration = this.RULE(
+    "transitionBlockDeclaration",
+    () => {
+      this.CONSUME(tokens.TRANSITION);
+      this.SUBRULE(this.identifierOrKeyword);
+      this.OPTION(() => {
+        this.CONSUME(tokens.Colon);
+      });
+      this.MANY(() => {
+        this.SUBRULE(this.varBlock);
+      });
+      this.OPTION2(() => {
+        this.SUBRULE(this.statementList);
+      });
+      this.CONSUME(tokens.END_TRANSITION);
+    },
+  );
 
   /**
    * FUNCTION declaration
@@ -161,6 +225,14 @@ export class STParser extends CstParser {
             {
               ALT: () => this.SUBRULE(this.propertyDeclaration),
               GATE: () => this.LA(1).tokenType === tokens.PROPERTY,
+            },
+            {
+              ALT: () => this.SUBRULE(this.actionBlockDeclaration),
+              GATE: () => this.isSfcBlockAhead(tokens.ACTION),
+            },
+            {
+              ALT: () => this.SUBRULE(this.transitionBlockDeclaration),
+              GATE: () => this.isSfcBlockAhead(tokens.TRANSITION),
             },
           ],
           IGNORE_AMBIGUITIES: true,
@@ -1131,6 +1203,17 @@ export class STParser extends CstParser {
       t === tokens.VAR_EXTERNAL ||
       t === tokens.VAR_GLOBAL ||
       t === tokens.VAR_TEMP
+    );
+  }
+
+  /**
+   * At `ACTION name` or `TRANSITION name`: two names in a row start no statement, so a variable called Action or
+   * Transition is still an ordinary name.
+   */
+  private isSfcBlockAhead(keyword: TokenType): boolean {
+    return (
+      this.LA(1).tokenType === keyword &&
+      this.isIdentifierOrKeywordToken(this.LA(2).tokenType)
     );
   }
 

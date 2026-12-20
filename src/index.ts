@@ -44,6 +44,12 @@ import type {
 } from "./frontend/ast.js";
 import { mergeCompilationUnits } from "./merge.js";
 import { lowerInlineTypes } from "./frontend/lower-inline-types.js";
+import {
+  lowerSfcBlocks,
+  needsSfcTypes,
+  redeclaredSfcTypes,
+  SFC_TYPES_SOURCE,
+} from "./frontend/lower-sfc-blocks.js";
 import { applyTypeDefaults } from "./frontend/type-defaults.js";
 import { walkAST } from "./ast-utils.js";
 import {
@@ -709,8 +715,23 @@ function runPipeline(
       };
     }
 
+    errors.push(...redeclaredSfcTypes(units));
+    if (needsSfcTypes(units)) {
+      const sfcTypes = parseSource(SFC_TYPES_SOURCE);
+      if (sfcTypes.cst) {
+        const builtins = buildAST(
+          sfcTypes.cst,
+          "sfc-types.st",
+          globalConstants,
+        );
+        for (const type of builtins.types) type.builtin = true;
+        units.push(builtins);
+      }
+    }
+
     ast = mergeCompilationUnits(units);
     const loweringErrors = lowerInlineTypes(ast);
+    loweringErrors.push(...lowerSfcBlocks(ast));
     applyTypeDefaults(ast);
     errors.push(...loweringErrors);
     if (!continueOnError && loweringErrors.length > 0) {

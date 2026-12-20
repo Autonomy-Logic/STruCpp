@@ -505,6 +505,21 @@ export const MOCK_FUNCTION = createToken({
 export const MOCK = createToken({ name: "MOCK", pattern: /MOCK/i });
 export const RETURNS = createToken({ name: "RETURNS", pattern: /RETURNS/i });
 
+// SFC action and transition blocks
+export const ACTION = createToken({ name: "ACTION", pattern: /ACTION/i });
+export const END_ACTION = createToken({
+  name: "END_ACTION",
+  pattern: /END_ACTION/i,
+});
+export const TRANSITION = createToken({
+  name: "TRANSITION",
+  pattern: /TRANSITION/i,
+});
+export const END_TRANSITION = createToken({
+  name: "END_TRANSITION",
+  pattern: /END_TRANSITION/i,
+});
+
 // OOP extensions (IEC 61131-3 Edition 3)
 export const METHOD = createToken({ name: "METHOD", pattern: /METHOD/i });
 export const END_METHOD = createToken({
@@ -789,6 +804,10 @@ const keywordTokens = [
   NULL,
   __NEW,
   __DELETE,
+  ACTION,
+  END_ACTION,
+  TRANSITION,
+  END_TRANSITION,
   METHOD,
   END_METHOD,
   INTERFACE,
@@ -819,6 +838,8 @@ const keywordTokens = [
  * derive from this list.
  */
 export const contextualKeywordTokens: TokenType[] = [
+  ACTION,
+  TRANSITION,
   SET,
   GET,
   ON,
@@ -942,6 +963,10 @@ export const allTokens = [
   NULL,
   __NEW,
   __DELETE,
+  END_ACTION,
+  END_TRANSITION,
+  ACTION,
+  TRANSITION,
   END_METHOD,
   END_INTERFACE,
   END_PROPERTY,

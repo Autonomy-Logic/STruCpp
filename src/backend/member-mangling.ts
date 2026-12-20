@@ -75,6 +75,18 @@ export interface MemberManglingContext {
   methodNames?: ReadonlySet<string> | undefined;
 }
 
+/** Member names that newlib's `ctype.h` defines as macros, so the C++ member cannot keep them. */
+const C_LIBRARY_MACRO_NAMES: ReadonlySet<string> = new Set([
+  "_U",
+  "_L",
+  "_N",
+  "_S",
+  "_P",
+  "_C",
+  "_X",
+  "_B",
+]);
+
 /**
  * Whether a member needs the trailing underscore. See the module comment for the
  * two collisions.
@@ -97,6 +109,8 @@ export function needsMemberMangling(
   ) {
     return true;
   }
+
+  if (C_LIBRARY_MACRO_NAMES.has(upperMember)) return true;
 
   return ctx.methodNames?.has(upperMember) === true;
 }
