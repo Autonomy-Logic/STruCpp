@@ -310,6 +310,24 @@ export class TypeChecker {
     };
   }
 
+  /**
+   * Check the statements of a TEST, SETUP or TEARDOWN body as a POU body is checked, `scope` holding its variables.
+   * `ast` is the compiled source the test runs against, when known.
+   */
+  checkTestBody(
+    stmts: Statement[],
+    scope: Scope,
+    ast: CompilationUnit | undefined,
+  ): { errors: CompileError[]; warnings: CompileError[] } {
+    this.errors = [];
+    this.warnings = [];
+    this.ast = ast;
+    this.fbLookup = functionBlockLookup(ast, this.symbolTables);
+    this.currentFB = undefined;
+    this.checkStatements(stmts, scope);
+    return { errors: this.errors, warnings: this.warnings };
+  }
+
   // ===========================================================================
   // Expression Type Resolution (Sub-Phase B)
   // ===========================================================================
@@ -1334,7 +1352,7 @@ export class TypeChecker {
       }
 
       case "AssertCall": {
-        // Assert calls may have conditions
+        for (const arg of stmt.args) this.resolveExprType(arg, scope);
         break;
       }
     }

@@ -21,10 +21,13 @@ import type {
 import type { POUInfo } from "./test-main-gen.js";
 import { CodeGenerator } from "./codegen.js";
 import type { CodeGenOptions } from "./codegen.js";
-import { buildEnumMemberMap } from "../semantic/type-utils.js";
+
+/** Emits a test-only statement; returns false to let the production generator handle it. */
+export type TestStatementHandler = (stmt: Statement, indent: string) => boolean;
 
 export class TestCodeGenerator extends CodeGenerator {
   private pouMap: Map<string, POUInfo>;
+  private testStatementHandler: TestStatementHandler | undefined;
   private setupVarNames = new Set<string>();
   /** User-defined function names (upper case) — skip std registry for these */
   private userFunctionNames = new Set<string>();
@@ -48,55 +51,13 @@ export class TestCodeGenerator extends CodeGenerator {
   }
 
   /**
-   * Populate known type sets from the AST.
-   * Mirrors what CodeGenerator.generate() does at startup so that
-   * isUserDefinedType(), mapVarTypeToCpp() etc. work correctly for
-   * struct/interface/FB types.
+   * Populate known type sets from the AST, as CodeGenerator.generate() does
+   * before emitting, so isUserDefinedType(), mapVarTypeToCpp(), in-out
+   * write-back and shared-global access work in a TEST body. Call
+   * setProjectModel() and registerLibraryArchives() first.
    */
   initFromAST(ast: CompilationUnit): void {
-    this.ast = ast;
-    // Interfaces first — needed for FB interface method name resolution
-    for (const iface of ast.interfaces) {
-      this.knownInterfaceTypes.add(iface.name.toUpperCase());
-      for (const method of iface.methods) {
-        this.methodNameMap.set(
-          `${iface.name.toUpperCase()}.${method.name.toUpperCase()}`,
-          method.name,
-        );
-      }
-    }
-    for (const fb of ast.functionBlocks) {
-      this.knownFBTypes.add(fb.name.toUpperCase());
-      for (const method of fb.methods) {
-        this.methodNameMap.set(
-          `${fb.name.toUpperCase()}.${method.name.toUpperCase()}`,
-          method.name,
-        );
-      }
-      for (const prop of fb.properties) {
-        this.propertyNameMap.set(
-          `${fb.name.toUpperCase()}.${prop.name.toUpperCase()}`,
-          prop.name,
-        );
-      }
-    }
-    this.initMemberNaming(ast);
-    const enumDescriptors: Array<{ name: string; members: string[] }> = [];
-    for (const td of ast.types) {
-      this.knownStructTypes.add(td.name.toUpperCase());
-      if (td.definition?.kind === "EnumDefinition") {
-        const memberNames = td.definition.members.map((m) => m.name);
-        const members = new Set(memberNames.map((m) => m.toUpperCase()));
-        this.enumTypeMembers.set(td.name.toUpperCase(), members);
-        if (td.inline?.owner === undefined) {
-          enumDescriptors.push({ name: td.name, members: memberNames });
-        }
-      }
-    }
-    this.enumMemberToType = buildEnumMemberMap(enumDescriptors);
-    for (const prog of ast.programs) {
-      this.knownProgramTypes.add(prog.name.toUpperCase());
-    }
+    this.prepareUnit(ast);
     for (const func of ast.functions) {
       this.userFunctionNames.add(func.name.toUpperCase());
     }
@@ -132,6 +93,25 @@ export class TestCodeGenerator extends CodeGenerator {
     for (const [name, typeName] of varTypes) {
       this.currentScopeVarTypes.set(name.toUpperCase(), typeName);
     }
+    // A test reaches the CONFIGURATION globals by name, as a POU does through VAR_EXTERNAL.
+    this.currentScopeExternals.clear();
+    for (const name of this.configurationGlobalNames()) {
+      if (!this.currentScopeVarTypes.has(name)) {
+        this.currentScopeExternals.add(name);
+      }
+    }
+  }
+
+  /** Brace initializer of an instance of `typeName`: the global pointers a PROGRAM with VAR_EXTERNAL takes, or "". */
+  instanceInitializer(typeName: string): string {
+    if (!this.knownProgramTypes.has(typeName.toUpperCase())) return "";
+    const args = this.programInstanceArguments(typeName);
+    return args.length > 0 ? `{${args.join(", ")}}` : "";
+  }
+
+  /** Statements that put every shared global back to its initial value. */
+  globalResetStatements(): string[] {
+    return this.sharedGlobalResetStatements();
   }
 
   /**
@@ -189,6 +169,27 @@ export class TestCodeGenerator extends CodeGenerator {
     this.generateStatement(stmt, indent);
   }
 
+  /**
+   * Set the handler for statements only a test body has (ASSERT_*, RETURN of the test function). It runs at any
+   * nesting depth; returning true means it emitted the statement.
+   */
+  setTestStatementHandler(handler: TestStatementHandler | undefined): void {
+    this.testStatementHandler = handler;
+  }
+
+  /** Append one line to the output buffer. */
+  emitLine(line: string): void {
+    this.emit(line);
+  }
+
+  protected override generateStatement(
+    stmt: Statement,
+    indent: string = "    ",
+  ): void {
+    if (this.testStatementHandler?.(stmt, indent) === true) return;
+    super.generateStatement(stmt, indent);
+  }
+
   /** Get the accumulated output lines. */
   getOutput(): string[] {
     return this.output;
@@ -235,6 +236,8 @@ export class TestCodeGenerator extends CodeGenerator {
     expr: FunctionCallExpression,
   ): string {
     if (this.userFunctionNames.has(expr.functionName.toUpperCase())) {
+      const declared = this.generateDeclaredFunctionCall(expr);
+      if (declared !== undefined) return declared;
       const args = expr.arguments
         .map((arg) => this.generateExpression(arg.value))
         .join(", ");
