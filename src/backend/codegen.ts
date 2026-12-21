@@ -776,16 +776,19 @@ export class CodeGenerator {
    *
    * Preserves array/pointer metadata (so inline ARRAY parameters become
    * `Array1D<T, L, U>&` and pointer params become `IEC_Ptr<T>&`) but
-   * strips STRING/WSTRING maxLength so any size string binds to the
-   * &-reference — matching the previous behavior of the call sites that
-   * went through `mapVarTypeToCpp(decl.type.name)` without maxLength.
+   * strips STRING/WSTRING maxLength so any size string converts to a
+   * by-value parameter. `keepStringLength`: keep it, for VAR_IN_OUT, whose
+   * `&` binds only to a string of the declared length.
    */
-  protected toParamTypeRef<T extends TypeShape>(typeRef: T): TypeShape {
+  protected toParamTypeRef<T extends TypeShape>(
+    typeRef: T,
+    keepStringLength = false,
+  ): TypeShape {
     const upper = typeRef.name.toUpperCase();
     const isString = upper === "STRING" || upper === "WSTRING";
     return {
       name: typeRef.name,
-      ...(!isString && typeRef.maxLength !== undefined
+      ...((keepStringLength || !isString) && typeRef.maxLength !== undefined
         ? { maxLength: typeRef.maxLength }
         : {}),
       ...(typeRef.arrayDimensions !== undefined
@@ -2201,12 +2204,9 @@ export class CodeGenerator {
             if (decl.type.name.startsWith("__VLA_")) {
               params.push(`${this.mapTypeRefToCpp(decl.type)} ${name}`);
             } else {
-              // mapTypeRefToCpp preserves arrayDimensions / elementTypeName
-              // (so inline ARRAY params emit Array1D<...>) but we still want
-              // STRING/WSTRING maxLength dropped so any string size binds to
-              // the &-reference — strip it on a shallow copy of the typeRef.
+              // Declared STRING/WSTRING length kept: the & binds only to it.
               params.push(
-                `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type))}& ${name}`,
+                `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type, true))}& ${name}`,
               );
             }
           }
@@ -2214,9 +2214,9 @@ export class CodeGenerator {
       } else if (block.blockType === "VAR_OUTPUT") {
         for (const decl of block.declarations) {
           for (const name of decl.names) {
-            // Same metadata-aware lookup as VAR_IN_OUT — see the comment above.
+            // Same as VAR_IN_OUT: declared string length kept for the &.
             params.push(
-              `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type))}& ${name}`,
+              `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type, true))}& ${name}`,
             );
           }
         }
@@ -2399,12 +2399,9 @@ export class CodeGenerator {
       } else if (block.blockType === "VAR_IN_OUT") {
         for (const decl of block.declarations) {
           for (const name of decl.names) {
-            // mapTypeRefToCpp preserves arrayDimensions / elementTypeName
-            // (so inline ARRAY params emit Array1D<...>) while
-            // toParamTypeRef strips STRING/WSTRING maxLength so any
-            // string size binds to the &-reference.
+            // Declared STRING/WSTRING length kept: the & binds only to it.
             params.push(
-              `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type))}& ${name}`,
+              `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type, true))}& ${name}`,
             );
           }
         }
@@ -2412,7 +2409,7 @@ export class CodeGenerator {
         for (const decl of block.declarations) {
           for (const name of decl.names) {
             params.push(
-              `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type))}& ${name}`,
+              `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type, true))}& ${name}`,
             );
           }
         }

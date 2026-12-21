@@ -2,8 +2,9 @@
 // Copyright (c) 2025 Autonomy®
 /**
  * SFC action and transition blocks, inside their PROGRAM/FUNCTION_BLOCK or standalone under
- * `{attribute 'sfc_parent' := '<POU>'}`. Lowered to functions: used parent variables (transitively through called
- * blocks) as VAR_IN_OUT, constants as VAR_INPUT; calls rewritten to pass them. Transition: BOOL result, default FALSE.
+ * `{attribute 'sfc_parent' := '<POU>'}`. FUNCTION_BLOCK parent: lowered to private methods (instance context). PROGRAM
+ * parent: lowered to functions, used parent variables (transitively through called blocks) as VAR_IN_OUT, constants as
+ * VAR_INPUT; calls rewritten to pass them. Transition: BOOL result, default FALSE.
  */
 
 import type { CompileError, SourceSpan } from "../types.js";
@@ -11,8 +12,10 @@ import type {
   Argument,
   ASTNode,
   CompilationUnit,
+  ForStatement,
   FunctionCallExpression,
   FunctionDeclaration,
+  MethodDeclaration,
   SfcBlockDeclaration,
   Statement,
   TypeReference,
@@ -31,7 +34,7 @@ export const SFC_TYPE_NAMES: readonly string[] = ["SFC_STEP", "SFC_ACTION"];
 
 /**
  * ST source of the SFC runtime types. Step: `X` active this cycle, `T` time since activation, `_X` active next cycle,
- * `_T` activation clock, `_FIRST` first active cycle. Action: `X` executed this cycle, `_X` active,
+ * `_T` activation clock (the firing cycle), `_FIRST` first active cycle, `_TQ` first active cycle clock. Action: `X` executed this cycle, `_X` active,
  * `_STORED`/`_SD`/`_SL` stored-qualifier latches, `_SD_T`/`_SL_T` SD/SL start clock.
  */
 export const SFC_TYPES_SOURCE = `TYPE SFC_STEP : STRUCT
@@ -40,6 +43,7 @@ export const SFC_TYPES_SOURCE = `TYPE SFC_STEP : STRUCT
   _X : BOOL;
   _T : TIME;
   _FIRST : BOOL;
+  _TQ : TIME;
 END_STRUCT END_TYPE
 
 TYPE SFC_ACTION : STRUCT
@@ -64,6 +68,8 @@ interface ParentPou {
   name: string;
   varBlocks: VarBlock[];
   body: Statement[];
+  /** Present on a FUNCTION_BLOCK: blocks become its methods. */
+  methods?: MethodDeclaration[];
 }
 
 interface LiftedBlock {
@@ -117,40 +123,28 @@ export function redeclaredSfcTypes(
     );
 }
 
-/** Whether `units` use a built-in SFC type. */
+/** Whether `units` use a built-in SFC type anywhere: declarations, arrays, methods, types, SFC blocks. */
 export function needsSfcTypes(units: readonly CompilationUnit[]): boolean {
   const wanted = new Set(SFC_TYPE_NAMES);
-  if (
-    units.some((unit) =>
-      unit.types.some((type) => {
-        let found = false;
-        walkAST(type, (node) => {
-          if (
-            node.kind === "TypeReference" &&
-            wanted.has((node as TypeReference).name.toUpperCase())
-          ) {
-            found = true;
-          }
-        });
-        return found;
-      }),
-    )
-  ) {
-    return true;
+  let found = false;
+  const visit = (node: ASTNode): boolean => {
+    if (found) return false;
+    if (node.kind === "TypeReference") {
+      const type = node as TypeReference;
+      found =
+        wanted.has(type.name.toUpperCase()) ||
+        wanted.has((type.elementTypeName ?? "").toUpperCase());
+    }
+    return !found;
+  };
+  for (const unit of units) {
+    walkAST(unit, visit);
+    for (const block of unit.sfcBlocks ?? []) {
+      for (const varBlock of block.varBlocks ?? []) walkAST(varBlock, visit);
+    }
+    if (found) return true;
   }
-  const named = (blocks: readonly VarBlock[]): boolean =>
-    blocks.some((block) =>
-      block.declarations.some((decl) =>
-        wanted.has(decl.type.name.toUpperCase()),
-      ),
-    );
-  return units.some(
-    (unit) =>
-      unit.programs.some((p) => named(p.varBlocks)) ||
-      unit.functionBlocks.some((fb) => named(fb.varBlocks)) ||
-      unit.functions.some((fn) => named(fn.varBlocks)) ||
-      named(unit.globalVarBlocks),
-  );
+  return false;
 }
 
 function parentVariables(pou: ParentPou): Map<string, ParentVariable> {
@@ -183,6 +177,9 @@ function references(body: readonly Statement[]): {
     walkAST(statement, (node) => {
       if (isVariableExpression(node)) variables.add(node.name.toUpperCase());
       else if (isFunctionCall(node)) calls.add(node.functionName.toUpperCase());
+      else if (node.kind === "ForStatement") {
+        variables.add((node as ForStatement).controlVariable.toUpperCase());
+      }
     });
   }
   return { variables, calls };
@@ -227,7 +224,7 @@ function argument(name: string, span: SourceSpan): Argument {
   return { kind: "Argument", sourceSpan: span, name, isOutput: false, value };
 }
 
-/** Lowers the SFC blocks of one parent POU to functions. */
+/** Lowers the SFC blocks of one parent POU: to methods of a FUNCTION_BLOCK, else to functions. */
 function lowerParent(
   pou: ParentPou,
   blocks: SfcBlockDeclaration[],
@@ -354,6 +351,7 @@ function lowerParent(
           return;
         }
         node.functionName = callee.functionName;
+        if (pou.methods !== undefined) return;
         node.arguments = [...variables.entries()]
           .filter(
             ([name, variable]) =>
@@ -366,9 +364,45 @@ function lowerParent(
   };
 
   const functions: FunctionDeclaration[] = [];
+  const boolType = (span: SourceSpan): TypeReference => ({
+    kind: "TypeReference",
+    sourceSpan: span,
+    name: "BOOL",
+    isReference: false,
+    referenceKind: "none",
+  });
+  const renameResult = (block: SfcBlockDeclaration, name: string): void => {
+    // Transition name = result variable.
+    const own = block.name.toUpperCase();
+    for (const statement of block.body) {
+      walkAST(statement, (node) => {
+        if (isVariableExpression(node) && node.name.toUpperCase() === own) {
+          node.name = name;
+        }
+      });
+    }
+  };
   for (const entry of lifted.values()) {
     const { block } = entry;
     const span = block.sourceSpan;
+    if (pou.methods !== undefined) {
+      if (block.blockKind === "transition")
+        renameResult(block, entry.functionName);
+      rewriteCalls(block.body);
+      pou.methods.push({
+        kind: "MethodDeclaration",
+        sourceSpan: span,
+        name: entry.functionName,
+        visibility: "PRIVATE",
+        isAbstract: false,
+        isFinal: false,
+        isOverride: false,
+        returnType: boolType(span),
+        varBlocks: (block.varBlocks ?? []).filter((v) => v.blockType === "VAR"),
+        body: block.body,
+      });
+      continue;
+    }
     const byReference: VarDeclaration[] = [];
     const byValue: VarDeclaration[] = [];
     const external: VarDeclaration[] = [];
@@ -396,30 +430,15 @@ function lowerParent(
       ...(block.varBlocks ?? []).filter((v) => v.blockType === "VAR"),
     );
 
-    if (block.blockKind === "transition") {
-      // Transition name = result variable.
-      const own = block.name.toUpperCase();
-      for (const statement of block.body) {
-        walkAST(statement, (node) => {
-          if (isVariableExpression(node) && node.name.toUpperCase() === own) {
-            node.name = entry.functionName;
-          }
-        });
-      }
-    }
+    if (block.blockKind === "transition")
+      renameResult(block, entry.functionName);
     rewriteCalls(block.body);
 
     functions.push({
       kind: "FunctionDeclaration",
       sourceSpan: span,
       name: entry.functionName,
-      returnType: {
-        kind: "TypeReference",
-        sourceSpan: span,
-        name: "BOOL",
-        isReference: false,
-        referenceKind: "none",
-      },
+      returnType: boolType(span),
       varBlocks,
       body: block.body,
     });

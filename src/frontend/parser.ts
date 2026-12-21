@@ -68,11 +68,11 @@ export class STParser extends CstParser {
           },
           {
             ALT: () => this.SUBRULE(this.actionBlockDeclaration),
-            GATE: () => this.isSfcBlockAhead(tokens.ACTION),
+            GATE: () => this.isSfcBlockAhead("ACTION"),
           },
           {
             ALT: () => this.SUBRULE(this.transitionBlockDeclaration),
-            GATE: () => this.isSfcBlockAhead(tokens.TRANSITION),
+            GATE: () => this.isSfcBlockAhead("TRANSITION"),
           },
           {
             ALT: () => this.SUBRULE(this.configurationDeclaration),
@@ -108,11 +108,11 @@ export class STParser extends CstParser {
           },
           {
             ALT: () => this.SUBRULE(this.actionBlockDeclaration),
-            GATE: () => this.isSfcBlockAhead(tokens.ACTION),
+            GATE: () => this.isSfcBlockAhead("ACTION"),
           },
           {
             ALT: () => this.SUBRULE(this.transitionBlockDeclaration),
-            GATE: () => this.isSfcBlockAhead(tokens.TRANSITION),
+            GATE: () => this.isSfcBlockAhead("TRANSITION"),
           },
         ],
         IGNORE_AMBIGUITIES: true,
@@ -126,7 +126,7 @@ export class STParser extends CstParser {
 
   /** SFC action block: `ACTION name [:] statements END_ACTION`, inside a POU or top level with `sfc_parent`. */
   public actionBlockDeclaration = this.RULE("actionBlockDeclaration", () => {
-    this.CONSUME(tokens.ACTION);
+    this.CONSUME(tokens.Identifier, { LABEL: "blockKeyword" });
     this.SUBRULE(this.identifierOrKeyword);
     this.OPTION(() => {
       this.CONSUME(tokens.Colon);
@@ -144,7 +144,7 @@ export class STParser extends CstParser {
   public transitionBlockDeclaration = this.RULE(
     "transitionBlockDeclaration",
     () => {
-      this.CONSUME(tokens.TRANSITION);
+      this.CONSUME(tokens.Identifier, { LABEL: "blockKeyword" });
       this.SUBRULE(this.identifierOrKeyword);
       this.OPTION(() => {
         this.CONSUME(tokens.Colon);
@@ -223,11 +223,11 @@ export class STParser extends CstParser {
             },
             {
               ALT: () => this.SUBRULE(this.actionBlockDeclaration),
-              GATE: () => this.isSfcBlockAhead(tokens.ACTION),
+              GATE: () => this.isSfcBlockAhead("ACTION"),
             },
             {
               ALT: () => this.SUBRULE(this.transitionBlockDeclaration),
-              GATE: () => this.isSfcBlockAhead(tokens.TRANSITION),
+              GATE: () => this.isSfcBlockAhead("TRANSITION"),
             },
           ],
           IGNORE_AMBIGUITIES: true,
@@ -1201,10 +1201,12 @@ export class STParser extends CstParser {
     );
   }
 
-  /** At `ACTION name` / `TRANSITION name` (two identifiers); `Action`/`Transition` alone stay identifiers. */
-  private isSfcBlockAhead(keyword: TokenType): boolean {
+  /** At `ACTION name` / `TRANSITION name`: an identifier with that text, then a name. Elsewhere it is a name. */
+  private isSfcBlockAhead(keyword: "ACTION" | "TRANSITION"): boolean {
+    const first = this.LA(1);
     return (
-      this.LA(1).tokenType === keyword &&
+      first.tokenType === tokens.Identifier &&
+      first.image.toUpperCase() === keyword &&
       this.isIdentifierOrKeywordToken(this.LA(2).tokenType)
     );
   }

@@ -196,6 +196,16 @@ export function isILBody(bodyText: string): boolean {
   return false;
 }
 
+/** Index of the last `keyword` standing as a whole word in `text`, or -1. */
+function lastKeywordIndex(text: string, keyword: string): number {
+  const re = new RegExp(`\\b${keyword}\\b`, "g");
+  let last = -1;
+  for (let match = re.exec(text); match !== null; match = re.exec(text)) {
+    last = match.index;
+  }
+  return last;
+}
+
 /**
  * Extract POU regions from a source file.
  *
@@ -242,7 +252,7 @@ export function extractPOURegions(source: string): ExtractPOURegionsResult {
       // Inline SFC blocks precede the body; the body starts after the last one.
       let blocksEnd = -1;
       for (const blockClose of ["END_ACTION", "END_TRANSITION"]) {
-        const idx = pouMasked.lastIndexOf(blockClose);
+        const idx = lastKeywordIndex(pouMasked, blockClose);
         if (idx >= 0) blocksEnd = Math.max(blocksEnd, idx + blockClose.length);
       }
 
@@ -312,9 +322,10 @@ export function extractPOURegions(source: string): ExtractPOURegionsResult {
     if (!closeMatch) break;
     const closeStart = headerEnd + closeMatch.index;
     const closeEnd = closeStart + closeText.length;
-    const lastEndVar = upperMasked
-      .substring(headerEnd, closeStart)
-      .lastIndexOf("END_VAR");
+    const lastEndVar = lastKeywordIndex(
+      upperMasked.substring(headerEnd, closeStart),
+      "END_VAR",
+    );
     const bodyStart =
       lastEndVar < 0 ? headerEnd : headerEnd + lastEndVar + "END_VAR".length;
     const bodyText = source.substring(bodyStart, closeStart);

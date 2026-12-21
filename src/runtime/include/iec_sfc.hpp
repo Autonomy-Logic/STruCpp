@@ -16,13 +16,14 @@
 
 namespace strucpp {
 
-/** Step. X: active this cycle; T: time since activation; _X: active next cycle. */
+/** Step. X: active this cycle; T: time since activation; _X: active next cycle; _TQ: first active cycle clock. */
 struct SFC_STEP {
     IEC_BOOL X{};
     IEC_TIME T{};
     IEC_BOOL _X_{};
     IEC_TIME _T{};
     IEC_BOOL _FIRST{};
+    IEC_TIME _TQ{};
 };
 
 using IEC_SFC_STEP = SFC_STEP;

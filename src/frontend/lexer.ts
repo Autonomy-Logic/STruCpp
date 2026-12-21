@@ -505,15 +505,10 @@ export const MOCK_FUNCTION = createToken({
 export const MOCK = createToken({ name: "MOCK", pattern: /MOCK/i });
 export const RETURNS = createToken({ name: "RETURNS", pattern: /RETURNS/i });
 
-// SFC action and transition blocks
-export const ACTION = createToken({ name: "ACTION", pattern: /ACTION/i });
+// SFC action and transition blocks. `ACTION`/`TRANSITION` lex as identifiers; the parser matches them by text.
 export const END_ACTION = createToken({
   name: "END_ACTION",
   pattern: /END_ACTION/i,
-});
-export const TRANSITION = createToken({
-  name: "TRANSITION",
-  pattern: /TRANSITION/i,
 });
 export const END_TRANSITION = createToken({
   name: "END_TRANSITION",
@@ -804,9 +799,7 @@ const keywordTokens = [
   NULL,
   __NEW,
   __DELETE,
-  ACTION,
   END_ACTION,
-  TRANSITION,
   END_TRANSITION,
   METHOD,
   END_METHOD,
@@ -838,8 +831,6 @@ const keywordTokens = [
  * derive from this list.
  */
 export const contextualKeywordTokens: TokenType[] = [
-  ACTION,
-  TRANSITION,
   SET,
   GET,
   ON,
@@ -965,8 +956,6 @@ export const allTokens = [
   __DELETE,
   END_ACTION,
   END_TRANSITION,
-  ACTION,
-  TRANSITION,
   END_METHOD,
   END_INTERFACE,
   END_PROPERTY,

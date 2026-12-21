@@ -4,7 +4,7 @@
  * The one rule for renaming a C++ member whose ST name would not survive
  * translation.
  *
- * Two collisions force a trailing underscore:
+ * Three collisions force a trailing underscore:
  *
  *   1. **The member's name matches its own type's name.** CODESYS allows
  *      `RunningLights : RunningLights` and real projects use it, but GCC rejects
@@ -16,6 +16,10 @@
  *      that extends it, or a method of an interface it implements. `VAR Start :
  *      BOOL` next to `METHOD Start` would otherwise redeclare the method as a
  *      data member, or hide it in a derived class. See {@link methodNamesByBlock}.
+ *
+ *   3. **The member's name is a macro of newlib's `ctype.h`** (`_U`, `_L`, `_N`,
+ *      `_S`, `_P`, `_C`, `_X`, `_B`, any case), which Arduino cores include, so
+ *      `_X` of `SFC_STEP` is emitted as `_X_`.
  *
  * Every emitter that writes or addresses a member has to agree, because they all
  * name the same C++ entity: the class definition (`codegen` / `type-codegen`),
@@ -89,7 +93,7 @@ const C_LIBRARY_MACRO_NAMES: ReadonlySet<string> = new Set([
 
 /**
  * Whether a member needs the trailing underscore. See the module comment for the
- * two collisions.
+ * three collisions.
  *
  * `memberTypeName` is the member's declared ST type; undefined where the caller
  * cannot resolve it, which skips the type-collision check.

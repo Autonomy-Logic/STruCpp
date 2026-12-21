@@ -7,7 +7,7 @@ const PROGRAM = `
 PROGRAM Mixer
 VAR
   Valve AT %QX0.0 : BOOL;
-  Filling : SFC_STEP := (_X := TRUE);
+  Filling : SFC_STEP := (_X := TRUE, _FIRST := TRUE);
   Count : INT;
   Action : BOOL;
 END_VAR
@@ -137,5 +137,99 @@ END_TRANSITION`,
         "Done.st": TRANSITION_FILE,
       })[0],
     ).toContain("calls itself through another block");
+  });
+
+  it("keeps Action and Transition usable as names of POUs, types and loop variables", () => {
+    const result = build(`
+TYPE Action : STRUCT a : INT; END_STRUCT END_TYPE
+TYPE Transition : (Idle, Busy); END_TYPE
+PROGRAM Action_P
+VAR Transition : INT; i : INT; x : Action; END_VAR
+FOR Transition := 1 TO 3 DO i := i + Transition; END_FOR;
+END_PROGRAM
+PROGRAM Transition_P
+END_PROGRAM
+`);
+    expect(result.errors.map((e) => e.message)).toEqual([]);
+    expect(
+      build("PROGRAM Action\nVAR i : INT; END_VAR\ni := 1;\nEND_PROGRAM\n")
+        .errors,
+    ).toEqual([]);
+  });
+
+  it("gives blocks of a function block the instance context: inherited members, THIS^, methods", () => {
+    const result = build(
+      `
+FUNCTION_BLOCK Base
+VAR inh : INT; END_VAR
+METHOD Bump : BOOL
+inh := inh + 10;
+END_METHOD
+END_FUNCTION_BLOCK
+FUNCTION_BLOCK Chart EXTENDS Base
+VAR i : INT; total : INT; St : SFC_STEP := (_X := TRUE, _FIRST := TRUE); END_VAR
+St.X := St._X;
+IF St.X AND Ready() THEN Work(); END_IF;
+END_FUNCTION_BLOCK
+`,
+      {
+        "Work.st": `{attribute 'sfc_parent' := 'Chart'}
+ACTION Work
+  inh := inh + 1;
+  THIS^.total := THIS^.total + 1;
+  FOR i := 1 TO 3 DO total := total + 1; END_FOR;
+  Bump();
+  Helper();
+END_ACTION
+`,
+        "Helper.st":
+          "{attribute 'sfc_parent' := 'Chart'}\nACTION Helper\n  total := total + 1;\nEND_ACTION\n",
+        "Ready.st":
+          "{attribute 'sfc_parent' := 'Chart'}\nTRANSITION Ready\n  Ready := inh < 100;\nEND_TRANSITION\n",
+      },
+    );
+    expect(result.errors.map((e) => e.message)).toEqual([]);
+    // Private members of the instance, not free functions.
+    expect(result.headerCode).toMatch(
+      /private:\s+virtual IEC_BOOL SFCBLOCK_CHART_WORK\(\);/,
+    );
+    expect(result.headerCode).not.toMatch(/^IEC_BOOL SFCBLOCK_CHART_WORK\(/m);
+  });
+
+  it("passes a FOR control variable of a program to its block", () => {
+    const result = build(
+      `
+PROGRAM P
+VAR i : INT; n : INT; St : SFC_STEP := (_X := TRUE, _FIRST := TRUE); END_VAR
+St.X := St._X;
+IF St.X THEN Loop(); END_IF;
+END_PROGRAM
+`,
+      {
+        "Loop.st":
+          "{attribute 'sfc_parent' := 'P'}\nACTION Loop\n  FOR i := 1 TO 3 DO n := n + i; END_FOR;\nEND_ACTION\n",
+      },
+    );
+    expect(result.errors.map((e) => e.message)).toEqual([]);
+    expect(result.cppCode).toMatch(/SFCBLOCK_P_LOOP\([^)]*IEC_INT& I/);
+  });
+
+  it("declares the SFC types for arrays, method variables and block variables", () => {
+    const sources = [
+      "PROGRAM A\nVAR s : ARRAY[0..1] OF SFC_STEP; END_VAR\nEND_PROGRAM\n",
+      "FUNCTION_BLOCK B\nMETHOD M : BOOL\nVAR s : SFC_ACTION; END_VAR\nEND_METHOD\nEND_FUNCTION_BLOCK\n",
+      "PROGRAM C\nVAR n : INT; END_VAR\nEND_PROGRAM\n{attribute 'sfc_parent' := 'C'}\nACTION K\nVAR s : SFC_STEP; END_VAR\nn := 1;\nEND_ACTION\n",
+    ];
+    for (const source of sources) {
+      expect(build(source).errors.map((e) => e.message)).toEqual([]);
+    }
+  });
+
+  it("does not take a name containing END_ACTION for the end of a block in an IL body", () => {
+    const result = build(
+      "PROGRAM P\nVAR LAST_END_ACTION : INT; n : INT; END_VAR\n  LD LAST_END_ACTION\n  ADD 1\n  ST n\nEND_PROGRAM\n",
+    );
+    expect(result.errors.map((e) => e.message)).toEqual([]);
+    expect(result.cppCode).toMatch(/N = .*LAST_END_ACTION/);
   });
 });
