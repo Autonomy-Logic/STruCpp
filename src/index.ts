@@ -69,6 +69,7 @@ import {
   type UnmetRequirement,
 } from "./library/library-requirements.js";
 import { annotateErrorsWithPouContext } from "./diagnostic-pou-context.js";
+import { recordTestBuildContext } from "./testing/build-context.js";
 
 /**
  * Default compilation options
@@ -1228,6 +1229,15 @@ export function compile(
       });
     }
   }
+
+  recordTestBuildContext(
+    {
+      ast: pipeline.ast,
+      projectModel: pipeline.projectModel,
+      libraryArchives: pipeline.allArchives,
+    },
+    pipeline.symbolTables,
+  );
 
   return {
     success: true,

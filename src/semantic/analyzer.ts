@@ -40,6 +40,7 @@ import { isQualifiedOnly } from "../frontend/attributes.js";
 import { StdFunctionRegistry } from "./std-function-registry.js";
 import { Scope, SymbolTables } from "./symbol-table.js";
 import { TypeChecker } from "./type-checker.js";
+import { testBuildContextOf } from "../testing/build-context.js";
 import {
   resolveInstancePaths,
   type InstancePathEntry,
@@ -3699,7 +3700,16 @@ export class SemanticAnalyzer {
       ),
     );
 
+    const context = testBuildContextOf(sourceSymbolTables);
     const typeScope = this.buildTestTypeScope(testFile);
+    // CONFIGURATION globals are not in the symbol tables; a test reaches them by name.
+    const globalsScope = this.buildTestScope(
+      (context?.ast.configurations ?? []).flatMap((c) =>
+        c.varBlocks.filter((b) => b.blockType === "VAR_GLOBAL"),
+      ),
+      typeScope,
+      true,
+    );
 
     // Validate type references in SETUP and TEST var blocks
     if (testFile.setup) {
@@ -3712,7 +3722,7 @@ export class SemanticAnalyzer {
     // Build SETUP scope (parented to the test file's own types)
     const setupScope = this.buildTestScope(
       testFile.setup?.varBlocks ?? [],
-      typeScope,
+      globalsScope,
     );
 
     // Walk SETUP body
@@ -3729,13 +3739,64 @@ export class SemanticAnalyzer {
     }
 
     // Walk each TEST body with scope = SETUP vars + TEST-local vars
+    const bodies: Array<{ body: TestStatement[]; scope: Scope }> = [];
+    if (testFile.setup) {
+      bodies.push({ body: testFile.setup.body, scope: setupScope });
+    }
+    if (testFile.teardown) {
+      bodies.push({ body: testFile.teardown.body, scope: setupScope });
+    }
     for (const tc of testFile.testCases) {
       const testScope = this.buildTestScope(tc.varBlocks, setupScope);
       this.walkTestStatementsForUndeclaredVars(tc.body, testScope);
+      bodies.push({ body: tc.body, scope: testScope });
+    }
+
+    // Type and call checks, as on a POU body, once the names resolve.
+    if (!this.errors.some((e) => e.severity === "error")) {
+      for (const { body, scope } of bodies) {
+        this.typeCheckTestBody(body, scope, context?.ast);
+      }
     }
 
     this.testTypeNames.clear();
-    return { errors: [...this.errors], warnings: [...this.warnings] };
+    const inFile = (d: CompileError): CompileError =>
+      d.file !== undefined ? d : { ...d, file: testFile.fileName };
+    return {
+      errors: this.errors.map(inFile),
+      warnings: this.warnings.map(inFile),
+    };
+  }
+
+  /** Runs the type checker over a test body's statements and the expressions of its test-only statements. */
+  private typeCheckTestBody(
+    body: TestStatement[],
+    scope: Scope,
+    ast: CompilationUnit | undefined,
+  ): void {
+    const statements: Statement[] = [];
+    for (const stmt of body) {
+      switch (stmt.kind) {
+        case "AdvanceTimeStatement":
+          statements.push(testExpressionProbe(stmt.duration, stmt.sourceSpan));
+          break;
+        case "MockFunctionStatement":
+          break;
+        case "MockVerifyCallCountStatement":
+          statements.push(
+            testExpressionProbe(stmt.expectedCount, stmt.sourceSpan),
+          );
+          break;
+        case "MockFBStatement":
+        case "MockVerifyCalledStatement":
+          break;
+        default:
+          statements.push(stmt);
+      }
+    }
+    const result = this.typeChecker.checkTestBody(statements, scope, ast);
+    this.errors.push(...result.errors);
+    this.warnings.push(...result.warnings);
   }
 
   /** Scope holding the TYPEs hoisted from a test file's inline enumerations and subranges. */
@@ -3790,21 +3851,31 @@ export class SemanticAnalyzer {
   /**
    * Build a Scope from test var blocks, parented to the given parent scope.
    */
-  private buildTestScope(varBlocks: VarBlock[], parent: Scope): Scope {
+  private buildTestScope(
+    varBlocks: VarBlock[],
+    parent: Scope,
+    isGlobal = false,
+  ): Scope {
     const scope = new Scope("test", parent);
     for (const block of varBlocks) {
       for (const decl of block.declarations) {
+        const typeSymbol = parent.lookup(decl.type.name);
+        const type: EnumType | ElementaryType =
+          typeSymbol?.kind === "type" && typeSymbol.resolvedType
+            ? (typeSymbol.resolvedType as EnumType | ElementaryType)
+            : this.resolveVarType(decl.type.name);
         for (const varName of decl.names) {
           try {
             scope.define({
               name: varName,
               kind: "variable",
               declaration: decl,
+              type,
               isInput: false,
               isOutput: false,
               isInOut: false,
               isExternal: false,
-              isGlobal: false,
+              isGlobal,
               isRetain: false,
             });
           } catch {
@@ -3973,4 +4044,17 @@ export function analyzeTestFile(
 ): { errors: CompileError[]; warnings: CompileError[] } {
   const analyzer = new SemanticAnalyzer();
   return analyzer.analyzeTestFile(testFile, sourceSymbolTables);
+}
+
+/** An expression of a test-only statement, wrapped so the type checker resolves it like a statement's. */
+function testExpressionProbe(
+  expression: Expression,
+  sourceSpan: SourceSpan,
+): Statement {
+  return {
+    kind: "AssertCall",
+    assertType: "ASSERT_TRUE",
+    args: [expression],
+    sourceSpan,
+  };
 }

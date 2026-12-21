@@ -37,6 +37,11 @@ import type {
 import { TestCodeGenerator } from "./test-codegen.js";
 import { TypeCodeGenerator } from "./type-codegen.js";
 import type { StlibArchive } from "../library/library-manifest.js";
+import type { ProjectModel } from "../project-model.js";
+import { testBuildContextOf } from "../testing/build-context.js";
+
+/** Name of the generated function that puts the shared globals back to their initial values. */
+const RESET_GLOBALS_FUNCTION = "reset_shared_globals_";
 
 /**
  * Information about a POU (Program Organization Unit) from compilation.
@@ -72,8 +77,16 @@ export interface TestMainGenOptions {
   isTestBuild?: boolean;
   /** Source AST — primary way to pass type and function info (preferred over `functions`) */
   ast?: CompilationUnit;
-  /** Resolved library archives (stdlib + user) — used to register FB types */
+  /**
+   * Resolved library archives (stdlib + user) — used to register FB types.
+   * Defaults to the archives the compile() that returned `ast` linked.
+   */
   libraryArchives?: StlibArchive[];
+  /**
+   * Project model of the compiled source — binds program instances to the
+   * canonical globals. Defaults to the one of the compile() that returned `ast`.
+   */
+  projectModel?: ProjectModel;
   /**
    * Known functions for mock dispatch generation.
    * @deprecated Use `ast` instead for correct type resolution.
@@ -170,6 +183,16 @@ export function generateTestMain(
   const lines: string[] = [];
   const testCodegen = new TestCodeGenerator(options.pous);
   const inlineTypes = collectTestInlineTypes(testFiles);
+  const context = options.ast ? testBuildContextOf(options.ast) : undefined;
+
+  const projectModel = options.projectModel ?? context?.projectModel;
+  if (projectModel) testCodegen.setProjectModel(projectModel);
+
+  // Register library metadata (FB types, field mappings, enum/struct types)
+  const libraryArchives = options.libraryArchives ?? context?.libraryArchives;
+  if (libraryArchives) {
+    testCodegen.registerLibraryArchives(libraryArchives);
+  }
 
   // Initialize type sets from AST if provided
   if (options.ast) {
@@ -177,11 +200,6 @@ export function generateTestMain(
       ...options.ast,
       types: [...options.ast.types, ...inlineTypes],
     });
-  }
-
-  // Register library metadata (FB types, field mappings, enum/struct types)
-  if (options.libraryArchives) {
-    testCodegen.registerLibraryArchives(options.libraryArchives);
   }
 
   // Includes
@@ -196,6 +214,15 @@ export function generateTestMain(
     lines.push("namespace strucpp {");
     lines.push(new TypeCodeGenerator().generateTypes(inlineTypes));
     lines.push("} // namespace strucpp");
+    lines.push("");
+  }
+
+  // Every TEST starts from the shared globals' initial values.
+  const globalResets = testCodegen.globalResetStatements();
+  if (globalResets.length > 0) {
+    lines.push(`static void ${RESET_GLOBALS_FUNCTION}() {`);
+    for (const statement of globalResets) lines.push(`    ${statement}`);
+    lines.push("}");
     lines.push("");
   }
 
@@ -291,6 +318,7 @@ export function generateTestMain(
         testCodegen,
         testFile.fileName,
         astFunctionMap,
+        globalResets.length > 0,
       );
       const code = gen.generateTestFunction(
         funcName,
@@ -390,12 +418,19 @@ class TestFunctionGenerator {
   private indent = "    ";
   /** Names of variables from SETUP block (need s. prefix for mock paths) */
   private setupVarNames: Set<string> | undefined;
+  /** What a RETURN emits: the test function returns a pass, SETUP/TEARDOWN methods return nothing. */
+  private returnStatement = "return true;";
+
+  /** Whether the runner defines the function that resets the shared globals. */
+  private resetsGlobals: boolean;
 
   constructor(
     testCodegen: TestCodeGenerator,
     fileName: string,
     astFunctionMap?: Map<string, FunctionDeclaration>,
+    resetsGlobals = false,
   ) {
+    this.resetsGlobals = resetsGlobals;
     this.testCodegen = testCodegen;
     this.fileName = fileName;
     this.astFunctionMap =
@@ -430,14 +465,16 @@ class TestFunctionGenerator {
     for (const varBlock of setup.varBlocks) {
       for (const decl of varBlock.declarations) {
         const cppType = this.testCodegen.resolveType(decl.type);
+        const init = this.testCodegen.instanceInitializer(decl.type.name);
         for (const name of decl.names) {
-          lines.push(`    ${cppType} ${name};`);
+          lines.push(`    ${cppType} ${name}${init};`);
         }
       }
     }
     lines.push("");
 
     // setup() method
+    this.returnStatement = "return;";
     lines.push("    void setup() {");
     const savedIndent = this.indent;
     this.indent = "        ";
@@ -458,6 +495,7 @@ class TestFunctionGenerator {
       this.indent = savedIndent;
     }
     lines.push("    }");
+    this.returnStatement = "return true;";
 
     lines.push("};");
     return lines.join("\n");
@@ -474,6 +512,10 @@ class TestFunctionGenerator {
     const lines: string[] = [];
     lines.push(`// TEST '${escapeString(tc.name)}'`);
     lines.push(`bool ${funcName}(strucpp::TestContext& ctx) {`);
+
+    if (this.resetsGlobals) {
+      lines.push(`${this.indent}${RESET_GLOBALS_FUNCTION}();`);
+    }
 
     // Reset function dispatch pointers to real implementations
     if (mockedFunctionNames && mockedFunctionNames.size > 0) {
@@ -579,7 +621,8 @@ class TestFunctionGenerator {
           )};`,
         );
       } else {
-        lines.push(`${this.indent}${cppType} ${name};`);
+        const init = this.testCodegen.instanceInitializer(decl.type.name);
+        lines.push(`${this.indent}${cppType} ${name}${init};`);
       }
     }
   }
@@ -605,15 +648,41 @@ class TestFunctionGenerator {
         this.generateMockVerifyCallCount(lines, stmt);
         break;
       case "ReturnStatement":
-        lines.push(`${this.indent}return true;`);
+        lines.push(`${this.indent}${this.returnStatement}`);
         break;
       default:
-        // Delegate all other statements to production codegen
+        // Delegate all other statements to production codegen; the handler
+        // emits the ASSERT_* and RETURN nested in its control statements.
         this.testCodegen.clearOutput();
-        this.testCodegen.emitStatement(stmt as Statement, this.indent);
+        this.testCodegen.setTestStatementHandler((nested, indent) =>
+          this.emitNestedTestStatement(nested, indent),
+        );
+        try {
+          this.testCodegen.emitStatement(stmt, this.indent);
+        } finally {
+          this.testCodegen.setTestStatementHandler(undefined);
+        }
         lines.push(...this.testCodegen.getOutput());
         break;
     }
+  }
+
+  /** Emits an ASSERT_* or RETURN found inside a control statement into the codegen's output. */
+  private emitNestedTestStatement(stmt: Statement, indent: string): boolean {
+    if (stmt.kind !== "AssertCall" && stmt.kind !== "ReturnStatement") {
+      return false;
+    }
+    const nested: string[] = [];
+    const savedIndent = this.indent;
+    this.indent = indent;
+    try {
+      if (stmt.kind === "AssertCall") this.generateAssertCall(nested, stmt);
+      else nested.push(`${indent}${this.returnStatement}`);
+    } finally {
+      this.indent = savedIndent;
+    }
+    for (const line of nested) this.testCodegen.emitLine(line);
+    return true;
   }
 
   private generateAdvanceTime(

@@ -527,8 +527,8 @@ describe("Test Main Generator", () => {
           {
             kind: "TypeDeclaration" as const,
             name: "MyStruct",
-            baseType: {
-              kind: "StructType" as const,
+            definition: {
+              kind: "StructDefinition" as const,
               fields: [],
               sourceSpan: span,
             },
@@ -536,6 +536,7 @@ describe("Test Main Generator", () => {
           },
         ],
         configurations: [],
+        globalVarBlocks: [],
         sourceSpan: span,
       };
 
@@ -663,6 +664,7 @@ describe("Test Main Generator", () => {
           },
         ],
         configurations: [],
+        globalVarBlocks: [],
         sourceSpan: span,
       };
 
@@ -750,6 +752,7 @@ describe("Test Main Generator", () => {
         interfaces: [],
         types: [],
         configurations: [],
+        globalVarBlocks: [],
         sourceSpan: span,
       };
 
@@ -926,5 +929,58 @@ describe("declaration initializers in a TEST var block", () => {
       `TEST 'local'\n  VAR k : INT := 5; END_VAR\n  ASSERT_TRUE(TRUE);\nEND_TEST\n`,
     );
     expect(code).toContain("IEC_INT K = 5;");
+  });
+});
+
+describe("ASSERT_* and RETURN nested in control statements", () => {
+  function generateFor(testSource: string): string {
+    const compiled = compile(
+      `FUNCTION Gain : INT\nVAR_INPUT x : INT; END_VAR\nGain := x * 2;\nEND_FUNCTION\n`,
+    );
+    expect(compiled.errors.map((e) => e.message)).toEqual([]);
+    const parsed = parseTestFile(testSource, "t.st");
+    expect(parsed.errors).toEqual([]);
+    const { pous } = buildPOUInfoFromAST(compiled.ast!);
+    return generateTestMain([parsed.testFile!], {
+      headerFileName: "generated.hpp",
+      pous,
+      ast: compiled.ast!,
+      isTestBuild: true,
+    });
+  }
+
+  it.each([
+    ["IF", "IF TRUE THEN\n    ASSERT_EQ(Gain(21), 43);\n  END_IF;", 3],
+    ["CASE", "CASE 1 OF\n 1: ASSERT_EQ(Gain(21), 43);\n  END_CASE;", 3],
+    [
+      "FOR",
+      "VAR i : INT; END_VAR\n  FOR i := 1 TO 2 DO\n    ASSERT_EQ(Gain(21), 43);\n  END_FOR;",
+      4,
+    ],
+    ["WHILE", "WHILE TRUE DO\n    ASSERT_EQ(Gain(21), 43);\n  END_WHILE;", 3],
+    [
+      "REPEAT",
+      "REPEAT\n    ASSERT_EQ(Gain(21), 43);\n  UNTIL TRUE END_REPEAT;",
+      3,
+    ],
+  ])(
+    "emits the check inside %s with the assertion's own line",
+    (_kind, body, line) => {
+      const code = generateFor(`TEST 't'\n  ${body}\nEND_TEST\n`);
+      expect(code).toContain(
+        `if (!ctx.assert_eq(GAIN(21), 43, "GAIN(...)", "43", ${line})) return false;`,
+      );
+    },
+  );
+
+  it("emits the check two levels deep and a nested RETURN as a pass", () => {
+    const code = generateFor(
+      "TEST 't'\n  VAR i : INT; END_VAR\n  FOR i := 1 TO 2 DO\n    IF i = 2 THEN\n      ASSERT_TRUE(FALSE);\n      RETURN;\n    END_IF;\n  END_FOR;\nEND_TEST\n",
+    );
+    expect(code).toContain(
+      'if (!ctx.assert_true(static_cast<bool>(false), "FALSE", 5)) return false;',
+    );
+    expect(code).toContain("return true;\n");
+    expect(code).not.toMatch(/return;/);
   });
 });

@@ -570,7 +570,7 @@ export class CodeGenerator {
   private sharedConfigurationGlobals = new Map<string, ProjectVarDeclaration>();
 
   /** Upper-case names declared in a VAR_EXTERNAL block of the current scope. */
-  private currentScopeExternals = new Set<string>();
+  protected currentScopeExternals = new Set<string>();
 
   /** Upper-case names of the members the current function block inherits. */
   private inheritedMemberNames = new Set<string>();
@@ -1271,22 +1271,10 @@ export class CodeGenerator {
   }
 
   /**
-   * Generate C++ code from a compilation unit.
-   *
-   * An ARRAY[*] in-out member is an ArrayView bound to the caller's array by the copy-in, so it has no copy-back.
+   * Records the unit's POUs, types, members and shared globals before any code is emitted. The test runner
+   * generator calls it too, so a TEST body is generated with the same knowledge as a POU body.
    */
-  generate(ast: CompilationUnit): CodeGenResult {
-    this.outputFiles = new Map();
-    this.output = [];
-    this.headerOutput = [];
-    this.libraryHeader = undefined;
-    this.lineMap = new Map();
-    this.headerLineMap = new Map();
-    this.currentLine = 1;
-    this.currentHeaderLine = 1;
-    this.locatedVars = [];
-    this.codegenWarnings = [];
-    this.tempVarCounter = 0;
+  protected prepareUnit(ast: CompilationUnit): void {
     this.ast = ast; // Store AST for looking up program bodies
     this.sharedUnitGlobals = this.collectSharedUnitGlobals(ast);
     this.sharedConfigurationGlobals = new Map();
@@ -1398,6 +1386,26 @@ export class CodeGenerator {
       else if (ref.kind === "instance")
         this.usesInstancePaths.configuration = true;
     });
+  }
+
+  /**
+   * Generate C++ code from a compilation unit.
+   *
+   * An ARRAY[*] in-out member is an ArrayView bound to the caller's array by the copy-in, so it has no copy-back.
+   */
+  generate(ast: CompilationUnit): CodeGenResult {
+    this.outputFiles = new Map();
+    this.output = [];
+    this.headerOutput = [];
+    this.libraryHeader = undefined;
+    this.lineMap = new Map();
+    this.headerLineMap = new Map();
+    this.currentLine = 1;
+    this.currentHeaderLine = 1;
+    this.locatedVars = [];
+    this.codegenWarnings = [];
+    this.tempVarCounter = 0;
+    this.prepareUnit(ast);
 
     // Generate header
     this.generateHeader(ast);
@@ -3166,6 +3174,51 @@ export class CodeGenerator {
     );
   }
 
+  /** The value type of a shared global's `GlobalVar<V>` and the initializer its definition passes. */
+  private sharedGlobalStorage(gvar: ProjectVarDeclaration): {
+    cppType: string;
+    initVal: string;
+  } {
+    const cppType = this.mapTypeRefToCpp(this.projectVarToTypeRef(gvar));
+    const rawInit = this.projectVarInitializer(gvar) ?? "";
+    const initVal = rawInit.startsWith("{") ? `${cppType}${rawInit}` : rawInit;
+    return { cppType, initVal };
+  }
+
+  /**
+   * One statement per shared global this unit defines that rebuilds its value as the definition initializes it.
+   * Needs the runtime's test header (`reset_global`).
+   */
+  protected sharedGlobalResetStatements(): string[] {
+    const ns = this.projectModel
+      ? getProjectNamespace(this.projectModel)
+      : "strucpp";
+    return [
+      ...this.sharedConfigurationGlobals.values(),
+      ...this.sharedUnitGlobals.values(),
+    ].map((gvar) => {
+      const { initVal } = this.sharedGlobalStorage(gvar);
+      const args = initVal === "" ? "" : `, ${initVal}`;
+      return `strucpp::reset_global(${ns}::${gvar.name}${args});`;
+    });
+  }
+
+  /** Upper-cased names of the CONFIGURATION VAR_GLOBALs this unit defines. */
+  protected configurationGlobalNames(): string[] {
+    return [...this.sharedConfigurationGlobals.keys()];
+  }
+
+  /**
+   * The constructor arguments of an instance of a PROGRAM: a pointer to the canonical global of each VAR_EXTERNAL
+   * that names a CONFIGURATION global, as a configuration passes them; empty when it has none.
+   */
+  protected programInstanceArguments(programType: string): string[] {
+    const prog = this.projectModel?.programs.get(programType.toUpperCase());
+    if (!prog || !this.projectModel) return [];
+    const ns = getProjectNamespace(this.projectModel);
+    return prog.varExternal.map((ext) => `&${ns}::${ext.name}`);
+  }
+
   /**
    * Emits the shared globals (CONFIGURATION VAR_GLOBALs and non-CONSTANT top-level VAR_GLOBALs) as file-scope
    * `GlobalVar<V>` objects. Those holding a function block instance (`fbInstances`) go after the function block
@@ -3185,11 +3238,7 @@ export class CodeGenerator {
     const definitions: string[] = [];
     if (declarationsOnly) this.emitHeader(`#ifdef ${EXTERN_GLOBALS_MACRO}`);
     for (const gvar of globals) {
-      const cppType = this.mapTypeRefToCpp(this.projectVarToTypeRef(gvar));
-      const rawInit = this.projectVarInitializer(gvar) ?? "";
-      const initVal = rawInit.startsWith("{")
-        ? `${cppType}${rawInit}`
-        : rawInit;
+      const { cppType, initVal } = this.sharedGlobalStorage(gvar);
       // Must stay a real object: generated_debug.cpp takes `&name` into PROGMEM.
       const definition = `inline GlobalVar<${cppType}> ${gvar.name}{${initVal}};`;
       if (declarationsOnly) {
@@ -3352,10 +3401,12 @@ export class CodeGenerator {
         taskIndex++;
       }
 
-      // Initialize resource
+      // Initialize resource; with no task there is no tasks_storage to point into.
       const taskCount = resource.tasks.length;
+      const tasks =
+        taskCount > 0 ? `&tasks_storage[${resourceTaskStart}]` : "nullptr";
       this.emit(
-        `    resources_storage[${resourceIndex}] = ResourceInstance("${resource.name}", "${resource.processor}", &tasks_storage[${resourceTaskStart}], ${taskCount});`,
+        `    resources_storage[${resourceIndex}] = ResourceInstance("${resource.name}", "${resource.processor}", ${tasks}, ${taskCount});`,
       );
       resourceIndex++;
     }
@@ -5856,23 +5907,34 @@ export class CodeGenerator {
       return `${this.qualifyIfShadowed(stdFunc.cppName)}(${args.join(", ")})`;
     }
 
-    const varBlocks = this.functionVarBlocks(nameUpper);
-    if (varBlocks !== undefined) {
-      const args = this.orderCallArguments(
-        varBlocks,
-        expr.arguments,
-        `function '${expr.functionName}'`,
-        expr.sourceSpan,
-      );
-      const hasNamedArgs = expr.arguments.some((arg) => arg.name !== undefined);
-      const paramTypes = this.getParamTypes(nameUpper);
-      if (paramTypes && !hasNamedArgs) {
-        this.coerceUserFuncArgs(args, expr.arguments, paramTypes);
-      }
-      return `${this.calleeName(expr)}(${args.join(", ")})`;
-    }
+    const declared = this.generateDeclaredFunctionCall(expr);
+    if (declared !== undefined) return declared;
 
     const args = expr.arguments.map((arg) => this.generateCallArgument(arg));
+    return `${this.calleeName(expr)}(${args.join(", ")})`;
+  }
+
+  /**
+   * A call to a function whose variable blocks are known (project or library), its arguments in parameter order;
+   * undefined for any other function.
+   */
+  protected generateDeclaredFunctionCall(
+    expr: FunctionCallExpression,
+  ): string | undefined {
+    const nameUpper = expr.functionName.toUpperCase();
+    const varBlocks = this.functionVarBlocks(nameUpper);
+    if (varBlocks === undefined) return undefined;
+    const args = this.orderCallArguments(
+      varBlocks,
+      expr.arguments,
+      `function '${expr.functionName}'`,
+      expr.sourceSpan,
+    );
+    const hasNamedArgs = expr.arguments.some((arg) => arg.name !== undefined);
+    const paramTypes = this.getParamTypes(nameUpper);
+    if (paramTypes && !hasNamedArgs) {
+      this.coerceUserFuncArgs(args, expr.arguments, paramTypes);
+    }
     return `${this.calleeName(expr)}(${args.join(", ")})`;
   }
 

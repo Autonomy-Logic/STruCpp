@@ -25,11 +25,14 @@
 #include <functional>
 #include <string>
 #include <sstream>
+#include <new>
 #include <type_traits>
+#include <utility>
 
 // The scan-cycle time slot lives in iec_std_lib.hpp. Included rather than
 // forward-declared: it is no longer a plain object a declaration can restate.
 #include "iec_std_lib.hpp"
+#include "iec_global.hpp"
 
 namespace strucpp {
 
@@ -493,5 +496,20 @@ private:
         return failed_ > 0 ? 1 : 0;
     }
 };
+
+// ============================================================================
+// Shared globals
+// ============================================================================
+
+/**
+ * Rebuilds a shared global's value in place with the initializer of its
+ * definition, so every TEST starts from the globals' initial values. The
+ * object keeps its address, so pointers bound to it stay valid.
+ */
+template <typename V, typename... A>
+inline void reset_global(GlobalVar<V>& global, A&&... init) {
+    global.value.~V();
+    new (&global.value) V(std::forward<A>(init)...);
+}
 
 } // namespace strucpp
