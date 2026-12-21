@@ -353,6 +353,17 @@ const TEMPORAL_CONVERSION_UNITS = new Map<string, TemporalUnitInfo>([
   ["LDATE", { toUnit: "DATE_TO_NS", fromUnit: "DATE_FROM_NS" }],
 ]);
 
+/** What a date and time type holds: a duration, a time of day, an instant, or a calendar day. */
+const TEMPORAL_KIND = new Map<string, "time" | "tod" | "dt" | "date">([
+  ["TIME", "time"],
+  ["TOD", "tod"],
+  ["TIME_OF_DAY", "tod"],
+  ["DT", "dt"],
+  ["DATE_AND_TIME", "dt"],
+  ["DATE", "date"],
+  ["D", "date"],
+]);
+
 /**
  * Numeric and bit-string targets for the `TO_*` family — i.e. every elementary
  * type whose runtime representation is "just an integer or a float."
@@ -5582,6 +5593,28 @@ export class CodeGenerator {
   }
 
   /**
+   * The argument of a conversion between two date and time types, reduced to what the target holds: the date part
+   * (DATE, floored before 1970) or the time-of-day part (TOD, from a DT or DATE), and a DATE's days as an instant.
+   * TIME, TOD and DT share one nanosecond representation, so the other pairs keep the value.
+   */
+  private temporalPartOf(
+    argExpr: string,
+    fromTypeUpper: string,
+    toTypeUpper: string,
+  ): string {
+    const from = TEMPORAL_KIND.get(fromTypeUpper);
+    const to = TEMPORAL_KIND.get(toTypeUpper);
+    if (from === undefined || to === undefined || from === to) return argExpr;
+    const instant = from === "date" ? `DT_OF_DATE(${argExpr})` : argExpr;
+    if (to === "date")
+      return from === "date" ? argExpr : `DATE_OF_DT(${instant})`;
+    if (to === "tod" && (from === "dt" || from === "date")) {
+      return `TOD_OF_DT(${instant})`;
+    }
+    return instant;
+  }
+
+  /**
    * Apply whichever of the two directions fits this conversion.
    *
    * Branches on which side is temporal rather than on whether the first call
@@ -5861,8 +5894,12 @@ export class CodeGenerator {
         // expression is. Without it `TO_UINT(time_var)` lowers to a
         // `static_cast<uint16_t>(raw_ns)` and the user sees the low 16 bits of
         // a nanosecond count.
-        return this.scaleConversionArg(
-          generated,
+        return this.temporalPartOf(
+          this.scaleConversionArg(
+            generated,
+            conversion.fromType.toUpperCase(),
+            conversion.toType.toUpperCase(),
+          ),
           conversion.fromType.toUpperCase(),
           conversion.toType.toUpperCase(),
         );
@@ -5889,8 +5926,12 @@ export class CodeGenerator {
         if (idx === 0 && stdFunc.isConversion && stdFunc.specificReturnType) {
           const fromType = this.inferExprType(arg.value);
           if (fromType) {
-            generated = this.scaleConversionArg(
-              generated,
+            generated = this.temporalPartOf(
+              this.scaleConversionArg(
+                generated,
+                fromType.toUpperCase(),
+                stdFunc.specificReturnType.toUpperCase(),
+              ),
               fromType.toUpperCase(),
               stdFunc.specificReturnType.toUpperCase(),
             );
