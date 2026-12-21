@@ -6,6 +6,10 @@
   "description": "OSCAT Basic 3.35 — open-source community automation library (auto-imported from oscat_basic_335.library)",
   "isBuiltin": false,
   "codesysSource": "oscat_basic_335.library",
+  "renames": {
+    "ROUND": "OSCAT_ROUND",
+    "ATAN2": "OSCAT_ATAN2"
+  },
   "globalConstants": {
     "STRING_LENGTH": 254,
     "LIST_LENGTH": 254

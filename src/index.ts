@@ -69,6 +69,7 @@ import {
   type UnmetRequirement,
 } from "./library/library-requirements.js";
 import { annotateErrorsWithPouContext } from "./diagnostic-pou-context.js";
+import { recordTestBuildContext } from "./testing/build-context.js";
 
 /**
  * Default compilation options
@@ -447,6 +448,67 @@ interface DeclaredName {
   name: string;
   library?: string;
   sourceSpan: SourceSpan;
+}
+
+/**
+ * An error for each function or function block name two linked libraries both declare, and for each project POU
+ * whose name a linked library declares: one of them would hide the other.
+ */
+function duplicatePouErrors(
+  ast: CompilationUnit,
+  archives: readonly StlibArchive[],
+): CompileError[] {
+  const errors: CompileError[] = [];
+  const owners = new Map<string, { library: string; kind: string }>();
+  const seenLibraries = new Set<string>();
+  for (const archive of archives) {
+    const library = archive.manifest.name;
+    if (seenLibraries.has(library)) continue;
+    seenLibraries.add(library);
+    const pous = [
+      ...archive.manifest.functions.map((f) => ({
+        name: f.name,
+        kind: "function",
+      })),
+      ...archive.manifest.functionBlocks.map((fb) => ({
+        name: fb.name,
+        kind: "function block",
+      })),
+    ];
+    for (const pou of pous) {
+      const key = pou.name.toUpperCase();
+      const owner = owners.get(key);
+      if (owner === undefined) {
+        owners.set(key, { library, kind: pou.kind });
+      } else if (owner.library !== library) {
+        errors.push({
+          message: `'${pou.name}' is declared by two linked libraries: ${owner.kind} of library '${owner.library}' and ${pou.kind} of library '${library}'; link only one of them or rename the block in one.`,
+          line: 0,
+          column: 0,
+          severity: "error",
+        });
+      }
+    }
+  }
+  const projectPous = [
+    ...ast.functions.map((p) => ({ pou: p, kind: "FUNCTION" })),
+    ...ast.functionBlocks.map((p) => ({ pou: p, kind: "FUNCTION_BLOCK" })),
+    ...ast.programs.map((p) => ({ pou: p, kind: "PROGRAM" })),
+  ];
+  for (const { pou, kind } of projectPous) {
+    const owner = owners.get(pou.name.toUpperCase());
+    if (owner === undefined) continue;
+    errors.push({
+      message: `${kind} '${pou.name}' has the name of a ${owner.kind} of library '${owner.library}'; rename it.`,
+      line: pou.sourceSpan.startLine,
+      column: pou.sourceSpan.startCol,
+      severity: "error",
+      ...(pou.sourceSpan.file !== undefined
+        ? { file: pou.sourceSpan.file }
+        : {}),
+    });
+  }
+  return errors;
 }
 
 /** A warning for each attribute pragma that is not `{attribute 'name' [:= 'value']}`, so a typo is not silent. */
@@ -889,6 +951,7 @@ function runPipeline(
     for (const archive of allArchives) {
       registerLibrarySymbols(archive.manifest, semanticSymbolTables);
     }
+    errors.push(...duplicatePouErrors(ast, allArchives));
     const declared = new Map<string, DeclaredName>();
     const declare = (entry: DeclaredName): void => {
       declared.set(entry.name.toUpperCase(), entry);
@@ -1228,6 +1291,15 @@ export function compile(
       });
     }
   }
+
+  recordTestBuildContext(
+    {
+      ast: pipeline.ast,
+      projectModel: pipeline.projectModel,
+      libraryArchives: pipeline.allArchives,
+    },
+    pipeline.symbolTables,
+  );
 
   return {
     success: true,

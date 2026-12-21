@@ -573,3 +573,68 @@ describe("Test File Analysis - Mock validation", () => {
     expect(result.warnings).toHaveLength(0);
   });
 });
+
+// =============================================================================
+// Call checks and CONFIGURATION globals in a test body
+// =============================================================================
+
+describe("analyzeTestFile - call checks", () => {
+  const SOURCE = `
+FUNCTION Gain : INT
+VAR_INPUT x : INT; END_VAR
+Gain := x * 2;
+END_FUNCTION
+`;
+
+  it("rejects an unknown argument name with the test file and line", () => {
+    const { errors } = analyzeTest(
+      SOURCE,
+      "TEST 'r'\n  VAR v : INT; END_VAR\n  v := LIMIT(MIN := 0, IN := 50, MX := 10);\nEND_TEST\n",
+    );
+    expect(errors).toContainEqual(
+      expect.objectContaining({
+        file: "test.st",
+        line: 3,
+        message:
+          "Named argument 'MIN' does not match any parameter of function 'LIMIT'",
+      }),
+    );
+  });
+
+  it("rejects an unknown argument name inside an assertion nested in IF", () => {
+    const { errors } = analyzeTest(
+      SOURCE,
+      "TEST 'r'\n  IF TRUE THEN\n    ASSERT_EQ(Gain(y := 1), 2);\n  END_IF;\nEND_TEST\n",
+    );
+    expect(errors).toContainEqual(
+      expect.objectContaining({ file: "test.st", line: 3 }),
+    );
+  });
+
+  it("accepts correct calls", () => {
+    const { errors } = analyzeTest(
+      SOURCE,
+      "TEST 'r'\n  VAR v : INT; END_VAR\n  v := LIMIT(MN := 0, IN := 50, MX := 10);\n  ASSERT_EQ(Gain(x := v), 20);\nEND_TEST\n",
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it("resolves CONFIGURATION globals in a test body", () => {
+    const { errors } = analyzeTest(
+      `PROGRAM main
+VAR_EXTERNAL g : DINT; END_VAR
+g := g + 1;
+END_PROGRAM
+CONFIGURATION c
+  VAR_GLOBAL g : DINT; END_VAR
+  RESOURCE r ON PLC
+    TASK t(INTERVAL := T#20ms, PRIORITY := 1);
+    PROGRAM i WITH t : main;
+  END_RESOURCE
+END_CONFIGURATION
+`,
+      "TEST 'r'\n  g := 3;\n  ASSERT_EQ(g, 3);\nEND_TEST\n",
+    );
+    expect(errors).toEqual([]);
+  });
+});

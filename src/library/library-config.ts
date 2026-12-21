@@ -67,6 +67,11 @@ export interface LibraryConfig {
    *  hand-authored .st files. When set, the lib's source directory should
    *  not contain .st files — the importer produces them at build time. */
   codesysSource?: string;
+  /**
+   * POUs renamed before compiling, old name to new name: the declaration and every reference to it in the library's
+   * sources. Used when an imported library declares a name another bundled library declares too.
+   */
+  renames?: Record<string, string>;
   /** Block-level documentation, keyed by FB name. */
   blocks?: Record<string, { documentation: string }>;
   /** Function-level documentation, keyed by function name. */
@@ -121,6 +126,9 @@ function validateLibraryConfig(raw: unknown, path: string): LibraryConfig {
   if (obj.globalConstants !== undefined) {
     config.globalConstants = validateGlobalConstants(obj.globalConstants, path);
   }
+  if (obj.renames !== undefined) {
+    config.renames = validateRenames(obj.renames, path);
+  }
   if (obj.blocks !== undefined) {
     config.blocks = validateDocMap(obj.blocks, "blocks", path);
   }
@@ -128,6 +136,23 @@ function validateLibraryConfig(raw: unknown, path: string): LibraryConfig {
     config.functions = validateDocMap(obj.functions, "functions", path);
   }
   return config;
+}
+
+function validateRenames(value: unknown, path: string): Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`${path}: "renames" must be an object map`);
+  }
+  const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
+  const out: Record<string, string> = {};
+  for (const [key, v] of Object.entries(value)) {
+    if (!identifier.test(key) || typeof v !== "string" || !identifier.test(v)) {
+      throw new Error(
+        `${path}: renames["${key}"] must map an identifier to an identifier`,
+      );
+    }
+    out[key] = v;
+  }
+  return out;
 }
 
 function validateGlobalConstants(
