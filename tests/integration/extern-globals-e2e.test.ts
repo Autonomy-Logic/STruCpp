@@ -103,4 +103,60 @@ describe.skipIf(!hasGpp)("shared globals across separate units", () => {
     // early: Start at construction; total: second run 5+3+30+2; Start after two runs; Inst.n = 4+5.
     expect(out.trim()).toBe("4 40 6 9");
   }, 120000);
+
+  it("reaches a STRING[n] global from a program and a function block", () => {
+    const source = `
+FUNCTION_BLOCK Reader
+VAR_EXTERNAL Name : STRING[20]; END_VAR
+VAR_OUTPUT n : INT; END_VAR
+n := LEN(Name);
+END_FUNCTION_BLOCK
+PROGRAM Main
+VAR_EXTERNAL Name : STRING[20]; Text : STRING; END_VAR
+VAR r : Reader; total : INT; END_VAR
+Name := CONCAT(Name, 'd');
+Text := Name;
+Name := Text;
+r();
+total := r.n + LEN(Text);
+END_PROGRAM
+CONFIGURATION Config0
+VAR_GLOBAL Name : STRING[20] := 'abc'; Text : STRING; END_VAR
+RESOURCE Res0 ON PLC
+  TASK t(INTERVAL := T#20ms, PRIORITY := 1);
+  PROGRAM instance0 WITH t : Main;
+END_RESOURCE
+END_CONFIGURATION
+`;
+    const host = `
+#include "generated.hpp"
+#include <cstdio>
+using namespace strucpp;
+static Configuration_CONFIG0 config;
+int main() {
+  config.INSTANCE0.run();
+  std::printf("%d\\n", static_cast<int>(config.INSTANCE0.TOTAL));
+  return 0;
+}
+`;
+    const result = compile(source, { headerFileName: "generated.hpp" });
+    expect(result.errors).toEqual([]);
+    expect(result.headerCode).toContain(
+      "explicit Program_MAIN(GlobalVar<IECStringVar<20>>* NAME_ref, GlobalVar<IEC_STRING>* TEXT_ref);",
+    );
+    const sub = fs.mkdtempSync(path.join(dir, "string-"));
+    fs.writeFileSync(path.join(sub, "generated.hpp"), result.headerCode);
+    fs.writeFileSync(path.join(sub, "host.cpp"), host);
+    const sources = ["host.cpp"];
+    for (const file of result.cppFiles) {
+      fs.writeFileSync(path.join(sub, file.name), file.content);
+      sources.push(file.name);
+    }
+    execSync(
+      `g++ -std=gnu++17 -I"${RUNTIME_INCLUDE_PATH}" -I. ${sources.join(" ")} -o run`,
+      { cwd: sub, env: cxxEnv, stdio: "pipe" },
+    );
+    // 'abcd' read by the block (4) and copied into Text (4).
+    expect(execSync("./run", { cwd: sub, encoding: "utf8" }).trim()).toBe("8");
+  }, 120000);
 });

@@ -812,6 +812,13 @@ export class CodeGenerator {
     };
   }
 
+  /** C++ value type of a VAR_EXTERNAL's GlobalVar: mapped as the global's own declaration, STRING length kept. */
+  private externalCppType(
+    ext: Omit<TypeShape, "name"> & { typeName: string },
+  ): string {
+    return this.mapTypeRefToCpp(this.projectVarToTypeRef(ext));
+  }
+
   /**
    * Convert a project-model record (ProjectVarDeclaration /
    * VarExternalDeclaration) into a TypeReference shape suitable for
@@ -2885,14 +2892,9 @@ export class CodeGenerator {
     // `g->with_lock(f)`. The lock is a no-op in the non-threaded build. Same
     // member shape and body code in both builds.
     if (prog.varExternal.length > 0) {
-      // VAR_EXTERNAL records carry separate `name`/`typeName`;
-      // projectVarToTypeRef + toParamTypeRef + mapTypeRefToCpp resolve the
-      // C++ type the same way the constructor params do (must agree).
-      const extTypes = prog.varExternal.map((ext) =>
-        this.mapTypeRefToCpp(
-          this.toParamTypeRef(this.projectVarToTypeRef(ext)),
-        ),
-      );
+      // externalCppType: the same C++ type as the canonical global and the
+      // constructor params (must agree).
+      const extTypes = prog.varExternal.map((ext) => this.externalCppType(ext));
       this.emitHeader("    // External variables (pointers to shared globals)");
       for (let i = 0; i < prog.varExternal.length; i++) {
         const ext = prog.varExternal[i]!;
@@ -2922,9 +2924,7 @@ export class CodeGenerator {
       // configuration owns the storage + mutex; the program just points at it).
       const params = prog.varExternal
         .map((ext) => {
-          const cppType = this.mapTypeRefToCpp(
-            this.toParamTypeRef(this.projectVarToTypeRef(ext)),
-          );
+          const cppType = this.externalCppType(ext);
           return `GlobalVar<${cppType}>* ${ext.name}_ref`;
         })
         .join(", ");
@@ -2983,9 +2983,7 @@ export class CodeGenerator {
       // the linker rejects the definition.
       const params = prog.varExternal
         .map((ext) => {
-          const cppType = this.mapTypeRefToCpp(
-            this.toParamTypeRef(this.projectVarToTypeRef(ext)),
-          );
+          const cppType = this.externalCppType(ext);
           return `GlobalVar<${cppType}>* ${ext.name}_ref`;
         })
         .join(", ");
