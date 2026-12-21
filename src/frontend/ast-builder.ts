@@ -11,6 +11,7 @@ import type { CstNode, IToken } from "chevrotain";
 import type {
   CompilationUnit,
   ProgramDeclaration,
+  SfcBlockDeclaration,
   FunctionDeclaration,
   FunctionBlockDeclaration,
   InterfaceDeclaration,
@@ -435,6 +436,44 @@ export class ASTBuilder {
     }
   }
 
+  /** SFC blocks met so far in this unit, at top level or inside a POU. */
+  private sfcBlocks: SfcBlockDeclaration[] = [];
+
+  /** Collects ACTION and TRANSITION blocks under `children`; `parent`: enclosing POU. */
+  private collectSfcBlocks(children: CstChildren, parent?: string): void {
+    const kinds = [
+      ["action", children.actionBlockDeclaration],
+      ["transition", children.transitionBlockDeclaration],
+    ] as const;
+    for (const [blockKind, nodes] of kinds) {
+      for (const node of getAllNodes(nodes)) {
+        const blockChildren = node.children as CstChildren;
+        const nameNode = getFirstNode(blockChildren.identifierOrKeyword);
+        const body: Statement[] = [];
+        const stmtListNode = getFirstNode(blockChildren.statementList);
+        if (stmtListNode) {
+          const stmtListChildren = stmtListNode.children as CstChildren;
+          for (const stmtNode of getAllNodes(stmtListChildren.statement)) {
+            const stmt = this.buildStatement(stmtNode);
+            if (stmt) body.push(...(Array.isArray(stmt) ? stmt : [stmt]));
+          }
+        }
+        const varBlocks = getAllNodes(blockChildren.varBlock).map((v) =>
+          this.buildVarBlock(v),
+        );
+        this.sfcBlocks.push({
+          kind: "SfcBlockDeclaration",
+          sourceSpan: nodeToSourceSpan(node),
+          blockKind,
+          name: nameNode ? getIdentifierOrKeywordImage(nameNode) : "",
+          ...(varBlocks.length > 0 ? { varBlocks } : {}),
+          body,
+          ...(parent !== undefined ? { parentPou: parent } : {}),
+        });
+      }
+    }
+  }
+
   /**
    * Build a CompilationUnit from the root CST node.
    */
@@ -483,6 +522,10 @@ export class ASTBuilder {
       globalVarBlocks.push(this.buildVarBlock(node));
     }
 
+    this.collectSfcBlocks(children);
+    const sfcBlocks = this.sfcBlocks;
+    this.sfcBlocks = [];
+
     const unit: CompilationUnit = {
       kind: "CompilationUnit",
       sourceSpan: nodeToSourceSpan(cst),
@@ -493,6 +536,7 @@ export class ASTBuilder {
       types,
       configurations,
       globalVarBlocks,
+      ...(sfcBlocks.length > 0 ? { sfcBlocks } : {}),
     };
     applyTypeDefaults(unit);
     expandStringAliases(unit);
@@ -525,6 +569,8 @@ export class ASTBuilder {
         if (stmt) body.push(...(Array.isArray(stmt) ? stmt : [stmt]));
       }
     }
+
+    this.collectSfcBlocks(children, name);
 
     return {
       kind: "ProgramDeclaration",
@@ -656,6 +702,8 @@ export class ASTBuilder {
         if (stmt) body.push(...(Array.isArray(stmt) ? stmt : [stmt]));
       }
     }
+
+    this.collectSfcBlocks(children, name);
 
     return {
       kind: "FunctionBlockDeclaration",

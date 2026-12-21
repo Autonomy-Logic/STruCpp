@@ -1160,52 +1160,56 @@ export function compileLibrary(
     interfaces: ast.interfaces
       .filter((i) => i.library === undefined)
       .map((i) => tagCategory(serializeInterface(i, text), catByName)),
-    types: ast.types.map((t) => {
-      const kind: "struct" | "enum" | "alias" =
-        t.definition.kind === "StructDefinition"
-          ? "struct"
-          : t.definition.kind === "EnumDefinition"
-            ? "enum"
-            : "alias";
-      const entry: LibraryTypeEntry = {
-        name: t.name,
-        ...text.spelling(t.sourceSpan, t.name),
-        kind,
-        ...attributesOf(t),
-      };
-      // Export struct member fields so consumers can type `x.field` access
-      // on a dependency struct.
-      if (t.definition.kind === "StructDefinition") {
-        entry.fields = t.definition.fields.flatMap((decl) =>
-          decl.names.map((name, i) => ({
-            name,
-            ...(decl.nameSpans?.[i] !== undefined
-              ? text.spelling(decl.nameSpans[i], name)
-              : {}),
-            ...serializeTypeRef(decl.type),
-            ...attributesOf(decl),
-          })),
-        );
-      }
-      const aliasOf = serializeAliasOf(t.definition);
-      if (aliasOf !== undefined) entry.aliasOf = aliasOf;
-      if (t.definition.kind === "EnumDefinition") {
-        if (t.definition.baseType !== undefined) {
-          entry.baseType = t.definition.baseType.name;
+    types: ast.types
+      .filter((t) => t.builtin !== true)
+      .map((t) => {
+        const kind: "struct" | "enum" | "alias" =
+          t.definition.kind === "StructDefinition"
+            ? "struct"
+            : t.definition.kind === "EnumDefinition"
+              ? "enum"
+              : "alias";
+        const entry: LibraryTypeEntry = {
+          name: t.name,
+          ...text.spelling(t.sourceSpan, t.name),
+          kind,
+          ...attributesOf(t),
+        };
+        // Export struct member fields so consumers can type `x.field` access
+        // on a dependency struct.
+        if (t.definition.kind === "StructDefinition") {
+          entry.fields = t.definition.fields.flatMap((decl) =>
+            decl.names.map((name, i) => ({
+              name,
+              ...(decl.nameSpans?.[i] !== undefined
+                ? text.spelling(decl.nameSpans[i], name)
+                : {}),
+              ...serializeTypeRef(decl.type),
+              ...attributesOf(decl),
+            })),
+          );
         }
-        entry.members = t.definition.members.map((m) => {
-          const value =
-            m.value !== undefined ? text.slice(m.value.sourceSpan) : undefined;
-          return {
-            name: m.name,
-            ...text.spelling(m.sourceSpan, m.name),
-            ...(value !== undefined ? { value: value.trim() } : {}),
-            ...attributesOf(m),
-          };
-        });
-      }
-      return tagDocumentation(tagCategory(entry, catByName), docByName);
-    }),
+        const aliasOf = serializeAliasOf(t.definition);
+        if (aliasOf !== undefined) entry.aliasOf = aliasOf;
+        if (t.definition.kind === "EnumDefinition") {
+          if (t.definition.baseType !== undefined) {
+            entry.baseType = t.definition.baseType.name;
+          }
+          entry.members = t.definition.members.map((m) => {
+            const value =
+              m.value !== undefined
+                ? text.slice(m.value.sourceSpan)
+                : undefined;
+            return {
+              name: m.name,
+              ...text.spelling(m.sourceSpan, m.name),
+              ...(value !== undefined ? { value: value.trim() } : {}),
+              ...attributesOf(m),
+            };
+          });
+        }
+        return tagDocumentation(tagCategory(entry, catByName), docByName);
+      }),
     // Exported VAR_GLOBAL variables — their storage is emitted as inlineGlobal
     // chunks; this list lets consumers' analyzers resolve the symbols. Every
     // importing program merges all libraries' globals into one global scope.

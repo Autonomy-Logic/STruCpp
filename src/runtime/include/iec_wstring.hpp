@@ -417,6 +417,12 @@ public:
         value_ = str;
     }
 
+    // Cross-size set (truncation on overflow), as the cross-size assignment above: GlobalVar::write uses set().
+    template<size_t OtherLen, std::enable_if_t<OtherLen != MaxLen, int> = 0>
+    void set(const IECWStringVar<OtherLen>& other) noexcept {
+        value_ = IECWString<MaxLen>(other.get().c_str());
+    }
+
     value_type get_underlying() const noexcept {
         return value_;
     }
