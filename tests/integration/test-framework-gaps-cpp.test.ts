@@ -662,3 +662,51 @@ ${CONFIG}`;
     expect(exitCode).toBe(0);
   });
 });
+
+describe.skipIf(!hasGpp)("renamed OSCAT blocks next to the standard ones", () => {
+  const program = `
+PROGRAM main
+END_PROGRAM
+${CONFIG}`;
+  const tests = `
+TEST 'OSCAT_ROUND rounds to N digits'
+  ASSERT_NEAR(OSCAT_ROUND(IN := 3.14159, N := 2), 3.14, 0.0001);
+  ASSERT_NEAR(OSCAT_ROUND(IN := -2.71828, N := 3), -2.718, 0.0001);
+END_TEST
+TEST 'OSCAT_ATAN2 takes Y and X'
+  ASSERT_NEAR(OSCAT_ATAN2(Y := 1.0, X := 2.0), 0.4636476, 0.0001);
+  ASSERT_NEAR(OSCAT_ATAN2(Y := -1.0, X := -1.0), -2.3561945, 0.0001);
+  ASSERT_NEAR(OSCAT_ATAN2(Y := 1.0, X := 0.0), 1.5707963, 0.0001);
+END_TEST
+TEST 'standard ROUND and ATAN2 are unchanged'
+  ASSERT_NEAR(ROUND(IN := 2.7), 3.0, 0.0001);
+  ASSERT_NEAR(ATAN2(1.0, 2.0), 0.4636476, 0.0001);
+  ASSERT_NEAR(ATAN2(IN1 := -1.0, IN2 := -1.0), -2.3561945, 0.0001);
+END_TEST
+`;
+  it("compiles and gives the right values", () => {
+    const { stdout, exitCode } = ran(
+      runTests(program, tests, "test_oscat_renames.st", { libraries: true }),
+    );
+    expect(stdout).toContain("3 tests, 3 passed, 0 failed");
+    expect(exitCode).toBe(0);
+  });
+
+  it("refuses OSCAT's old ROUND pins on the standard ROUND", () => {
+    const errors = refused(
+      runTests(
+        program,
+        "TEST 'old'\n  VAR r : REAL; END_VAR\n  r := ROUND(IN := 3.14159, N := 2);\nEND_TEST\n",
+        "test_oscat_old.st",
+        { libraries: true },
+      ),
+    );
+    expect(errors).toContainEqual(
+      expect.objectContaining({
+        file: "test_oscat_old.st",
+        line: 3,
+        message: "Named argument 'N' does not match any parameter of function 'ROUND'",
+      }),
+    );
+  });
+});

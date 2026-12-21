@@ -50,6 +50,7 @@ let loadStlibFromFile;
 let loadLibraryConfig;
 let applyLibraryConfigDocumentation;
 let importCodesysLibraryFromBytes;
+let applyLibraryRenames;
 let StdFunctionRegistry;
 
 /**
@@ -120,12 +121,16 @@ async function refreshAndLoadCompiler() {
   const stdFnRegistry = await import(
     resolve(projectRoot, "dist/semantic/std-function-registry.js")
   );
+  const renames = await import(
+    resolve(projectRoot, "dist/library/library-renames.js")
+  );
   compileStlib = compiler.compileStlib;
   loadStlibFromFile = nodeLoader.loadStlibFromFile;
   loadLibraryConfig = nodeConfig.loadLibraryConfig;
   applyLibraryConfigDocumentation = pureConfig.applyLibraryConfigDocumentation;
   importCodesysLibraryFromBytes = codesysImport.importCodesysLibraryFromBytes;
   StdFunctionRegistry = stdFnRegistry.StdFunctionRegistry;
+  applyLibraryRenames = renames.applyLibraryRenames;
 }
 
 /**
@@ -317,8 +322,12 @@ async function rebuildLibraryFromCodesys({ libDirName, stlibPath, dependencies }
     },
   };
 
+  // library.json `renames`: POUs whose names another bundled library declares
+  // too (see the error compile() gives for such a duplicate).
+  const sources = applyLibraryRenames(importResult.sources, config.renames ?? {});
+
   return compileAndWrite({
-    sources: importResult.sources,
+    sources,
     config: mergedConfig,
     stlibPath,
     dependencies,
