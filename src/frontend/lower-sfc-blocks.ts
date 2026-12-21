@@ -35,7 +35,7 @@ export const SFC_TYPE_NAMES: readonly string[] = ["SFC_STEP", "SFC_ACTION"];
 /**
  * ST source of the SFC runtime types. Step: `X` active this cycle, `T` time since activation, `_X` active next cycle,
  * `_T` activation clock (the firing cycle), `_FIRST` first active cycle, `_TQ` first active cycle clock. Action: `X` executed this cycle, `_X` active,
- * `_STORED`/`_SD`/`_SL` stored-qualifier latches, `_SD_T`/`_SL_T` SD/SL start clock.
+ * `_STORED`/`_SD`/`_SL` stored-qualifier latches, `_SD_T`/`_SL_T` SD/SL end clock, set by the step that started them.
  */
 export const SFC_TYPES_SOURCE = `TYPE SFC_STEP : STRUCT
   X : BOOL;
