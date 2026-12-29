@@ -453,13 +453,19 @@ interface DeclaredName {
 /**
  * An error for each function or function block name two linked libraries both declare, and for each project POU
  * whose name a linked library declares: one of them would hide the other.
+ *
+ * A project FUNCTION_BLOCK may share the name of a C/C++ or Python library block (`implementation` set): STruC++
+ * emits no chunk for such a block, and the consumer adds it to the program as an ST stub of the same name.
  */
 function duplicatePouErrors(
   ast: CompilationUnit,
   archives: readonly StlibArchive[],
 ): CompileError[] {
   const errors: CompileError[] = [];
-  const owners = new Map<string, { library: string; kind: string }>();
+  const owners = new Map<
+    string,
+    { library: string; kind: string; native: boolean }
+  >();
   const seenLibraries = new Set<string>();
   for (const archive of archives) {
     const library = archive.manifest.name;
@@ -469,17 +475,19 @@ function duplicatePouErrors(
       ...archive.manifest.functions.map((f) => ({
         name: f.name,
         kind: "function",
+        native: false,
       })),
       ...archive.manifest.functionBlocks.map((fb) => ({
         name: fb.name,
         kind: "function block",
+        native: fb.implementation !== undefined,
       })),
     ];
     for (const pou of pous) {
       const key = pou.name.toUpperCase();
       const owner = owners.get(key);
       if (owner === undefined) {
-        owners.set(key, { library, kind: pou.kind });
+        owners.set(key, { library, kind: pou.kind, native: pou.native });
       } else if (owner.library !== library) {
         errors.push({
           message: `'${pou.name}' is declared by two linked libraries: ${owner.kind} of library '${owner.library}' and ${pou.kind} of library '${library}'; link only one of them or rename the block in one.`,
@@ -498,6 +506,7 @@ function duplicatePouErrors(
   for (const { pou, kind } of projectPous) {
     const owner = owners.get(pou.name.toUpperCase());
     if (owner === undefined) continue;
+    if (owner.native && kind === "FUNCTION_BLOCK") continue;
     errors.push({
       message: `${kind} '${pou.name}' has the name of a ${owner.kind} of library '${owner.library}'; rename it.`,
       line: pou.sourceSpan.startLine,
