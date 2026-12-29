@@ -170,3 +170,96 @@ describe("a POU name declared twice", () => {
     expect(result.errors).toEqual([]);
   });
 });
+
+describe("a project block named like a C/C++ or Python library block", () => {
+  const CPP_SOURCE =
+    "FUNCTION_BLOCK TCP_CLIENT\nVAR_INPUT\n  CONNECT : BOOL;\n  PORT : INT;\nEND_VAR\nVAR_OUTPUT\n  CONNECTED : BOOL;\nEND_VAR\nvoid setup() {}\nvoid loop() { CONNECTED = CONNECT; }\nEND_FUNCTION_BLOCK\n";
+  const PY_SOURCE =
+    "FUNCTION_BLOCK PY_OFFSET\nVAR_INPUT\n  IN_VAL : INT;\nEND_VAR\nVAR_OUTPUT\n  OUT_VAL : INT;\nEND_VAR\ndef block_loop():\n    global OUT_VAL\n    OUT_VAL = IN_VAL + 1\nEND_FUNCTION_BLOCK\n";
+  const library = (name: string, files: { fileName: string; source: string }[]) => {
+    const lib = compileStlib(files, {
+      name,
+      version: "1.0.0",
+      namespace: name.replace(/-/g, "_"),
+    });
+    expect(lib.errors).toEqual([]);
+    return lib.archive;
+  };
+  const cppLib = library("net-a", [
+    { fileName: "TCP_CLIENT.cpp", source: CPP_SOURCE },
+    { fileName: "SCALE_ST.st", source: "FUNCTION_BLOCK SCALE_ST\nVAR_INPUT IN : INT; END_VAR\nVAR_OUTPUT OUT : INT; END_VAR\nOUT := IN * 2;\nEND_FUNCTION_BLOCK\n" },
+  ]);
+  const pyLib = library("py-a", [{ fileName: "PY_OFFSET.py", source: PY_SOURCE }]);
+  // The ST stub a consumer adds to the program for a native library block.
+  const CPP_STUB =
+    "FUNCTION_BLOCK TCP_CLIENT\nVAR_INPUT\n  CONNECT : BOOL;\n  PORT : INT;\nEND_VAR\nVAR_OUTPUT\n  CONNECTED : BOOL;\nEND_VAR\nEND_FUNCTION_BLOCK\n";
+  const PY_STUB =
+    "FUNCTION_BLOCK PY_OFFSET\nVAR_INPUT\n  IN_VAL : INT;\nEND_VAR\nVAR_OUTPUT\n  OUT_VAL : INT;\nEND_VAR\nEND_FUNCTION_BLOCK\n";
+  const CPP_PROGRAM = `${CPP_STUB}PROGRAM main\nVAR client : TCP_CLIENT; scaler : SCALE_ST; END_VAR\nclient(CONNECT := TRUE, PORT := 502);\nscaler(IN := 3);\nEND_PROGRAM\n`;
+  const PY_PROGRAM = `${PY_STUB}PROGRAM main\nVAR off : PY_OFFSET; END_VAR\noff(IN_VAL := 3);\nEND_PROGRAM\n`;
+
+  it("records the blocks as C/C++ and Python in the manifest", () => {
+    expect(cppLib.manifest.functionBlocks.find((fb) => fb.name === "TCP_CLIENT")?.implementation).toBe("cpp");
+    expect(pyLib.manifest.functionBlocks.find((fb) => fb.name === "PY_OFFSET")?.implementation).toBe("python");
+  });
+
+  it("compiles when the project defines the C/C++ block's stub", () => {
+    const result = compile(CPP_PROGRAM, { libraries: [cppLib], fileName: "main.st" });
+    expect(result.errors).toEqual([]);
+    expect(result.success).toBe(true);
+  });
+
+  it("is no error in analyze() for the C/C++ block's stub", async () => {
+    const { analyze } = await import("../../src/index.js");
+    const result = analyze(CPP_PROGRAM, { libraries: [cppLib], fileName: "main.st" });
+    expect(result.errors).toEqual([]);
+  });
+
+  it("compiles when the project defines the Python block's stub", async () => {
+    const result = compile(PY_PROGRAM, { libraries: [pyLib], fileName: "main.st" });
+    expect(result.errors).toEqual([]);
+    expect(result.success).toBe(true);
+    const { analyze } = await import("../../src/index.js");
+    expect(analyze(PY_PROGRAM, { libraries: [pyLib], fileName: "main.st" }).errors).toEqual([]);
+  });
+
+  it("is still an error for a project block named like the library's ST block", () => {
+    const result = compile(
+      `${CPP_STUB}FUNCTION_BLOCK SCALE_ST\nEND_FUNCTION_BLOCK\nPROGRAM main\nEND_PROGRAM\n`,
+      { libraries: [cppLib], fileName: "main.st" },
+    );
+    expect(result.success).toBe(false);
+    expect(result.errors.map((e) => e.message)).toEqual([
+      "FUNCTION_BLOCK 'SCALE_ST' has the name of a function block of library 'net-a'; rename it.",
+    ]);
+  });
+
+  it("is still an error for a project FUNCTION or PROGRAM named like the C/C++ block", () => {
+    const result = compile(
+      "FUNCTION TCP_CLIENT : INT\nTCP_CLIENT := 1;\nEND_FUNCTION\nPROGRAM main\nEND_PROGRAM\n",
+      { libraries: [cppLib], fileName: "main.st" },
+    );
+    expect(result.success).toBe(false);
+    expect(result.errors.map((e) => e.message)).toContain(
+      "FUNCTION 'TCP_CLIENT' has the name of a function block of library 'net-a'; rename it.",
+    );
+  });
+
+  it("is still an error when two libraries declare the same C/C++ block", () => {
+    const otherCpp = library("net-b", [{ fileName: "TCP_CLIENT.cpp", source: CPP_SOURCE }]);
+    const result = compile(CPP_PROGRAM, { libraries: [cppLib, otherCpp], fileName: "main.st" });
+    expect(result.success).toBe(false);
+    expect(result.errors.map((e) => e.message)).toEqual([
+      "'TCP_CLIENT' is declared by two linked libraries: function block of library 'net-a' and function block of library 'net-b'; link only one of them or rename the block in one.",
+    ]);
+  });
+
+  it("is still an error when two libraries declare the same Python block", () => {
+    const otherPy = library("py-b", [{ fileName: "PY_OFFSET.py", source: PY_SOURCE }]);
+    const result = compile(PY_PROGRAM, { libraries: [pyLib, otherPy], fileName: "main.st" });
+    expect(result.success).toBe(false);
+    expect(result.errors.map((e) => e.message)).toEqual([
+      "'PY_OFFSET' is declared by two linked libraries: function block of library 'py-a' and function block of library 'py-b'; link only one of them or rename the block in one.",
+    ]);
+  });
+});
