@@ -70,6 +70,7 @@ import {
 import {
   externalTypeMismatch,
   declaredTypeOf,
+  formatDeclaredType,
   typeDeclarationMap,
 } from "./declared-type.js";
 import {
@@ -2080,6 +2081,23 @@ export class SemanticAnalyzer {
 
       for (const method of fb.methods) {
         this.validateOverrideAccess(fb, method, parentMethods, lookup, ast);
+        const overridden = [
+          ...[parentMethods.get(method.name.toUpperCase())].map((m) =>
+            m === undefined
+              ? undefined
+              : { method: m, owner: fb.extends ?? "" },
+          ),
+          ...interfaceMethods(fb.implements ?? [], method.name, ast),
+        ];
+        for (const base of overridden) {
+          if (base !== undefined)
+            this.validateStringParamWindows(
+              method,
+              fb.name,
+              base.method,
+              base.owner,
+            );
+        }
         this.validateMethodName(method, fb.name);
         this.validateMethodDefaults(method, fbLineage(fb.name, lookup));
 
@@ -2184,6 +2202,37 @@ export class SemanticAnalyzer {
         }
       }
     }
+  }
+
+  /**
+   * A STRING / WSTRING VAR_IN_OUT or VAR_OUTPUT is passed as a reference whose C++ type depends only on
+   * max(length, 254), so an override may change a length up to 254 but not one above it: report the parameters
+   * whose type would differ from the overridden or implemented method's.
+   */
+  private validateStringParamWindows(
+    method: MethodDeclaration,
+    fbName: string,
+    base: MethodDeclaration,
+    baseOwner: string,
+  ): void {
+    const own = referenceParamTypes(method);
+    const theirs = referenceParamTypes(base);
+    if (own.length !== theirs.length) return;
+    own.forEach((param, i) => {
+      const other = theirs[i];
+      if (other === undefined || !param.inOut || !other.inOut) return;
+      const a = stringParamWindow(param.type);
+      const b = stringParamWindow(other.type);
+      if (a === undefined || b === undefined || a === b) return;
+      this.addError(
+        `Method '${method.name}' in '${fbName}' overrides '${base.name}' of '${baseOwner}' but its parameter '${param.name}' is ` +
+          `${formatDeclaredType(declaredTypeOf(param.type))} where '${baseOwner}' declares ${formatDeclaredType(declaredTypeOf(other.type))}: ` +
+          `a STRING or WSTRING VAR_IN_OUT or VAR_OUTPUT longer than 254 characters must keep the same length in an override.`,
+        param.span.startLine,
+        param.span.startCol,
+        param.span.file,
+      );
+    });
   }
 
   /**
@@ -4114,4 +4163,68 @@ function testExpressionProbe(
     args: [expression],
     sourceSpan,
   };
+}
+
+/** Parameters of a method in C++ signature order (VAR_INPUT, VAR_IN_OUT and VAR_OUTPUT as declared). */
+function referenceParamTypes(method: MethodDeclaration): Array<{
+  name: string;
+  type: TypeReference;
+  inOut: boolean;
+  span: SourceSpan;
+}> {
+  const params: Array<{
+    name: string;
+    type: TypeReference;
+    inOut: boolean;
+    span: SourceSpan;
+  }> = [];
+  for (const block of method.varBlocks) {
+    const inOut =
+      block.blockType === "VAR_IN_OUT" || block.blockType === "VAR_OUTPUT";
+    if (!inOut && block.blockType !== "VAR_INPUT") continue;
+    for (const decl of block.declarations)
+      for (const name of decl.names)
+        params.push({ name, type: decl.type, inOut, span: decl.sourceSpan });
+  }
+  return params;
+}
+
+/**
+ * The read window max(n, 254) of a STRING[n] / WSTRING[n] VAR_IN_OUT or VAR_OUTPUT reference; undefined for any
+ * other type, or a length given by a constant.
+ */
+function stringParamWindow(type: TypeReference): string | undefined {
+  if (
+    !/^W?STRING$/i.test(type.name) ||
+    type.arrayDimensions !== undefined ||
+    type.referenceKind !== "none"
+  )
+    return undefined;
+  const length = type.maxLength ?? 254;
+  if (typeof length !== "number") return undefined;
+  return `${type.name.toUpperCase()}[${Math.max(length, 254)}]`;
+}
+
+/** The method of that name each listed interface (or an interface it extends) declares, with the interface's name. */
+function interfaceMethods(
+  names: readonly string[],
+  methodName: string,
+  ast: CompilationUnit,
+): Array<{ method: MethodDeclaration; owner: string }> {
+  const found: Array<{ method: MethodDeclaration; owner: string }> = [];
+  const pending = names.map((n) => n.toUpperCase());
+  const seen = new Set<string>();
+  while (pending.length > 0) {
+    const name = pending.pop() ?? "";
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const iface = ast.interfaces.find((i) => i.name.toUpperCase() === name);
+    if (iface === undefined) continue;
+    const method = iface.methods.find(
+      (m) => m.name.toUpperCase() === methodName.toUpperCase(),
+    );
+    if (method !== undefined) found.push({ method, owner: iface.name });
+    pending.push(...(iface.extends ?? []).map((e) => e.toUpperCase()));
+  }
+  return found;
 }

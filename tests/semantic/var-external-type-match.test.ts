@@ -4,7 +4,8 @@
  * A VAR_EXTERNAL must be declared with the type of the global variable it refers to, compared in full: STRING and
  * WSTRING lengths, array bounds and element types, references, and the named type of a structure or function block.
  * Aliases (`TYPE A : B`), named arrays with literal bounds and elementary synonyms compare as what they name, and a
- * STRING without length is STRING[254].
+ * STRING without length is STRING[254]. Also the rule on overrides of a STRING VAR_IN_OUT / VAR_OUTPUT longer than
+ * 254 characters, whose C++ reference type still depends on the length.
  */
 import { describe, it, expect } from "vitest";
 import { compile } from "../../src/index.js";
@@ -240,5 +241,38 @@ VAR_EXTERNAL A : STRING[254]; B : Alias20; C : ARRAY[0..2] OF INT; D : TIME_OF_D
 END_PROGRAM
 ${CONFIG("A : STRING; B : STRING[20]; C : Vec; D : TOD; E : STRING;")}`),
     ).toEqual([]);
+  });
+});
+
+describe("overrides of STRING VAR_IN_OUT / VAR_OUTPUT parameters", () => {
+  it("accepts another length up to 254 characters", () => {
+    expect(
+      diagnostics(`FUNCTION_BLOCK Base
+METHOD Get : INT VAR_OUTPUT o : STRING; END_VAR Get := 0; END_METHOD
+END_FUNCTION_BLOCK
+FUNCTION_BLOCK Der EXTENDS Base
+METHOD Get : INT VAR_OUTPUT o : STRING[20]; END_VAR Get := 1; END_METHOD
+END_FUNCTION_BLOCK`),
+    ).toEqual([]);
+  });
+
+  it("reports another length above 254 characters, for a base method and an interface method", () => {
+    expect(
+      diagnostics(`INTERFACE I
+METHOD M : INT VAR_IN_OUT s : STRING[300]; END_VAR END_METHOD
+END_INTERFACE
+FUNCTION_BLOCK Base
+METHOD Get : INT VAR_OUTPUT o : STRING; END_VAR Get := 0; END_METHOD
+END_FUNCTION_BLOCK
+FUNCTION_BLOCK Der EXTENDS Base IMPLEMENTS I
+METHOD Get : INT VAR_OUTPUT o : STRING[300]; END_VAR Get := 1; END_METHOD
+METHOD M : INT VAR_IN_OUT s : STRING; END_VAR M := 1; END_METHOD
+END_FUNCTION_BLOCK`).map((d) => `${d.line}: ${d.message}`),
+    ).toEqual([
+      "8: Method 'GET' in 'DER' overrides 'GET' of 'BASE' but its parameter 'O' is STRING[300] where 'BASE' declares STRING: " +
+        "a STRING or WSTRING VAR_IN_OUT or VAR_OUTPUT longer than 254 characters must keep the same length in an override.",
+      "9: Method 'M' in 'DER' overrides 'M' of 'I' but its parameter 'S' is STRING where 'I' declares STRING[300]: " +
+        "a STRING or WSTRING VAR_IN_OUT or VAR_OUTPUT longer than 254 characters must keep the same length in an override.",
+    ]);
   });
 });
