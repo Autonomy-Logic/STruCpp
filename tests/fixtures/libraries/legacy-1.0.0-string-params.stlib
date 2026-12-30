@@ -1,0 +1,62 @@
+{
+  "formatVersion": 1,
+  "manifest": {
+    "name": "legacy100",
+    "version": "1.0.0",
+    "namespace": "legacy100",
+    "functions": [
+      {
+        "name": "LEGACYIO",
+        "displayName": "LegacyIo",
+        "returnType": "INT",
+        "parameters": [
+          {
+            "name": "S",
+            "displayName": "s",
+            "type": "STRING",
+            "direction": "inout"
+          }
+        ]
+      },
+      {
+        "name": "LEGACYOUT",
+        "displayName": "LegacyOut",
+        "returnType": "INT",
+        "parameters": [
+          {
+            "name": "O",
+            "displayName": "o",
+            "type": "STRING",
+            "direction": "output"
+          }
+        ]
+      }
+    ],
+    "functionBlocks": [],
+    "interfaces": [],
+    "types": [],
+    "globals": [],
+    "headers": [],
+    "isBuiltin": false,
+    "sourceFiles": [
+      "legacy.st"
+    ]
+  },
+  "chunks": [
+    {
+      "name": "LEGACYIO",
+      "kind": "function",
+      "header": "IEC_INT LEGACYIO(IEC_STRING& S);",
+      "cpp": "IEC_INT LEGACYIO([[maybe_unused]] IEC_STRING& S) {\n    IEC_INT LEGACYIO_result;\n    S = CONCAT(S, IECString<254>(static_cast<IEC_STRING>(\"-x\")));\n    LEGACYIO_result = LEN(S);\n    return LEGACYIO_result;\n}\n",
+      "deps": []
+    },
+    {
+      "name": "LEGACYOUT",
+      "kind": "function",
+      "header": "IEC_INT LEGACYOUT(IEC_STRING& O);",
+      "cpp": "IEC_INT LEGACYOUT([[maybe_unused]] IEC_STRING& O) {\n    IEC_INT LEGACYOUT_result;\n    O = \"out\";\n    LEGACYOUT_result = 1;\n    return LEGACYOUT_result;\n}\n",
+      "deps": []
+    }
+  ],
+  "dependencies": []
+}

@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstring>
 #include "iec_types.hpp"
+#include "iec_string_ref.hpp"
 
 namespace strucpp {
 
@@ -490,6 +491,20 @@ using WSTRING_VAR = IECWStringVar<254>;
 // Non-template alias for codegen: IEC_WSTRING = IECWStringVar<254>
 // For parameterized WSTRING(N), codegen emits IECWStringVar<N> directly
 using IEC_WSTRING = IECWStringVar<254>;
+
+/** Length-erased reference to a WSTRING variable of any capacity, read through an `IECWString<K>` window. */
+template<size_t K>
+using IECWStringRef = IECBasicStringRef<WCHAR_t, IECWString, IECWStringVar, K>;
+
+/** C++ type of a WSTRING[N] VAR_IN_OUT or VAR_OUTPUT parameter: the same type for every N up to 254. */
+template<size_t N>
+using IECWStringParam = IECWStringRef<(N > 254 ? N : 254)>;
+
+/** A WSTRING VAR_IN_OUT or VAR_OUTPUT argument for a parameter of declared length N (see IECBasicStringArg). */
+template<size_t N, typename Target>
+IECBasicStringArg<WCHAR_t, IECWString, IECWStringVar, N, Target> iec_wstring_arg(Target& target) noexcept {
+    return IECBasicStringArg<WCHAR_t, IECWString, IECWStringVar, N, Target>(target);
+}
 
 template<size_t MaxLen>
 inline INT_t WLEN(const IECWString<MaxLen>& s) noexcept {

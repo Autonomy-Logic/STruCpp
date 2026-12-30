@@ -604,6 +604,15 @@ export class CodeGenerator {
   /** Map of variable name (upper case) → type name (original case) for current scope */
   protected currentScopeVarTypes: Map<string, string> = new Map();
 
+  /** STRING / WSTRING VAR_IN_OUT and VAR_OUTPUT parameters of the function or method being generated: upper name → C++ name. */
+  private stringRefParams: Map<string, string> = new Map();
+
+  /** Expressions written or passed by reference (assignment targets, VAR_IN_OUT and VAR_OUTPUT arguments). */
+  private readonly referenceTargets = new WeakSet<Expression>();
+
+  /** Assigned values: a call there that may copy a string argument is evaluated before the assignment. */
+  private readonly assignedValues = new WeakSet<Expression>();
+
   /** Map of variable name (upper case) → referenceKind ("ref_to" | "reference_to"
    *  | "pointer_to") for current scope. Only reference/pointer vars are present;
    *  used e.g. to pick the correct lowering for a REF= rebind. */
@@ -788,8 +797,8 @@ export class CodeGenerator {
    * Preserves array/pointer metadata (so inline ARRAY parameters become
    * `Array1D<T, L, U>&` and pointer params become `IEC_Ptr<T>&`) but
    * strips STRING/WSTRING maxLength so any size string converts to a
-   * by-value parameter. `keepStringLength`: keep it, for VAR_IN_OUT, whose
-   * `&` binds only to a string of the declared length.
+   * by-value parameter. `keepStringLength`: keep it (the declared length of a
+   * VAR_IN_OUT or VAR_OUTPUT, see `stringParamBinding`).
    */
   protected toParamTypeRef<T extends TypeShape>(
     typeRef: T,
@@ -2209,7 +2218,7 @@ export class CodeGenerator {
 
   /**
    * Generate function parameter list: VAR_INPUT, VAR_IN_OUT and VAR_OUTPUT in declaration order.
-   * VAR_IN_OUT and VAR_OUTPUT parameters are passed by reference, STRING/WSTRING with their declared length.
+   * VAR_IN_OUT and VAR_OUTPUT parameters are passed by reference; STRING/WSTRING as a length-erased reference.
    * VLA types use ArrayView instead of IECVar reference.
    */
   protected generateFunctionParams(
@@ -2230,23 +2239,55 @@ export class CodeGenerator {
             if (decl.type.name.startsWith("__VLA_")) {
               params.push(`${this.mapTypeRefToCpp(decl.type)} ${name}`);
             } else {
-              params.push(
-                `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type, true))}& ${name}`,
-              );
+              params.push(this.referenceParam(decl.type, name));
             }
           }
         }
       } else if (block.blockType === "VAR_OUTPUT") {
         for (const decl of block.declarations) {
           for (const name of decl.names) {
-            params.push(
-              `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type, true))}& ${name}`,
-            );
+            params.push(this.referenceParam(decl.type, name));
           }
         }
       }
     }
     return params;
+  }
+
+  /**
+   * A VAR_IN_OUT or VAR_OUTPUT parameter: a STRING / WSTRING is a length-erased reference to the caller's variable
+   * (`IECStringParam<n>`), any other type a C++ reference to its declared type.
+   */
+  private referenceParam(type: TypeReference, name: string): string {
+    const view = this.stringParamBinding(type);
+    return view !== undefined
+      ? `${view.paramType} ${name}`
+      : `${this.mapTypeRefToCpp(this.toParamTypeRef(type, true))}& ${name}`;
+  }
+
+  /**
+   * For a STRING / WSTRING VAR_IN_OUT or VAR_OUTPUT parameter type: its C++ parameter type and the call-site helper
+   * that binds an argument to it. Undefined for any other type (arrays, references and named aliases included).
+   */
+  protected stringParamBinding(
+    type: TypeShape,
+  ): { paramType: string; helper: string; length: string } | undefined {
+    if (
+      type.arrayDimensions !== undefined ||
+      (type.referenceKind !== undefined && type.referenceKind !== "none")
+    )
+      return undefined;
+    const cppType = this.mapTypeRefToCpp(this.toParamTypeRef(type, true));
+    const match = /^IEC(W?)StringVar<([^<>]+)>$/.exec(cppType);
+    const wide =
+      match?.[1] ?? /^IEC_(W?)STRING$/.exec(cppType)?.[1] ?? undefined;
+    if (wide === undefined) return undefined;
+    const length = match?.[2] ?? "254";
+    return {
+      paramType: `IEC${wide}StringParam<${length}>`,
+      helper: wide === "W" ? "iec_wstring_arg" : "iec_string_arg",
+      length,
+    };
   }
 
   // ===========================================================================
@@ -2397,7 +2438,7 @@ export class CodeGenerator {
 
   /**
    * Generate parameter list string for a method declaration.
-   * VAR_INPUT, VAR_OUTPUT (by ref), VAR_IN_OUT (by ref) become C++ params; STRING/WSTRING keep their declared length.
+   * VAR_INPUT, VAR_OUTPUT (by ref), VAR_IN_OUT (by ref) become C++ params; STRING/WSTRING as length-erased references.
    */
   private generateMethodParamList(method: MethodDeclaration): string {
     return this.generateMethodParams(method).join(", ");
@@ -2420,20 +2461,13 @@ export class CodeGenerator {
             params.push(`${this.mapTypeRefToCpp(decl.type)} ${name}`);
           }
         }
-      } else if (block.blockType === "VAR_IN_OUT") {
+      } else if (
+        block.blockType === "VAR_IN_OUT" ||
+        block.blockType === "VAR_OUTPUT"
+      ) {
         for (const decl of block.declarations) {
           for (const name of decl.names) {
-            params.push(
-              `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type, true))}& ${name}`,
-            );
-          }
-        }
-      } else if (block.blockType === "VAR_OUTPUT") {
-        for (const decl of block.declarations) {
-          for (const name of decl.names) {
-            params.push(
-              `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type, true))}& ${name}`,
-            );
+            params.push(this.referenceParam(decl.type, name));
           }
         }
       }
@@ -2502,6 +2536,7 @@ export class CodeGenerator {
 
     // Merge FB scope + method scope so FB member types are visible (same pattern as properties)
     this.enterScope(this.currentFBVarBlocks, method.varBlocks);
+    this.registerStringRefParams(method.varBlocks);
 
     // Declare local variables (VAR, VAR_TEMP)
     for (const block of method.varBlocks) {
@@ -2748,6 +2783,7 @@ export class CodeGenerator {
       this.emit(`    ${retType} ${funcName}_result;`);
       this.currentFunctionName = func.name;
       this.enterScope(func.varBlocks);
+      this.registerStringRefParams(func.varBlocks);
 
       // Declare local variables (VAR, VAR_TEMP) — same pattern as method locals
       for (const block of func.varBlocks) {
@@ -3655,6 +3691,8 @@ export class CodeGenerator {
     stmt: AssignmentStatement,
     indent: string,
   ): void {
+    this.referenceTargets.add(stmt.target);
+    this.assignedValues.add(stmt.value);
     if (
       stmt.target.kind === "VariableExpression" &&
       stmt.target.instancePath !== undefined &&
@@ -4207,11 +4245,100 @@ export class CodeGenerator {
     const temp = this.callTemporaries.get(expr);
     if (temp !== undefined) return temp;
     if (this.statementDepth > 0 && this.callTemporaries.size === 0) {
-      const calls = this.sequencedCalls(expr).filter((c) => c !== expr);
+      const all = this.sequencedCalls(expr);
+      const calls = all.filter((c) => c !== expr);
       if (calls.length >= 2)
         return this.generateSequencedExpression(expr, calls);
+      if (
+        (calls.length === 1 || this.assignedValues.has(expr)) &&
+        all.some((c) => this.mayCopyStringArgument(c))
+      )
+        return this.generateSequencedExpression(expr, all);
     }
     return this.generateExpressionNode(expr);
+  }
+
+  /**
+   * Whether a call may bind a STRING / WSTRING VAR_IN_OUT or VAR_OUTPUT argument through a copy, written back when
+   * the full expression ends: any argument not known to be a variable of at least the parameter's length.
+   */
+  private mayCopyStringArgument(call: Expression): boolean {
+    const varBlocks = this.calleeVarBlocks(call);
+    if (
+      varBlocks === undefined ||
+      (call.kind !== "FunctionCallExpression" &&
+        call.kind !== "MethodCallExpression")
+    )
+      return false;
+    const params = declaredCallParams(varBlocks);
+    const { slots } = bindCallArguments(
+      params,
+      stripEnEno([...call.arguments]),
+      call.sourceSpan,
+      { calleeLabel: "" },
+    );
+    return params.some((param, i) => {
+      const arg = slots[i];
+      if (param.direction === "input" || arg === undefined) return false;
+      const binding = this.stringParamBinding(param.declaration.type);
+      return (
+        binding !== undefined &&
+        !this.holdsStringLength(arg.value, binding.length)
+      );
+    });
+  }
+
+  /** Variable blocks of the function or method a call expression calls, when known. */
+  private calleeVarBlocks(call: Expression): readonly VarBlock[] | undefined {
+    if (call.kind === "MethodCallExpression") {
+      return this.findMethodDecl(
+        this.methodCallObjectType(call.object),
+        call.methodName,
+      )?.varBlocks;
+    }
+    if (call.kind !== "FunctionCallExpression") return undefined;
+    const ownMethod =
+      this.currentFBName !== undefined
+        ? this.findMethodDecl(this.currentFBName, call.functionName)
+        : undefined;
+    return (
+      ownMethod?.varBlocks ??
+      this.functionVarBlocks(call.functionName.toUpperCase())
+    );
+  }
+
+  /** A string length as a number: a literal, or a global constant's value; undefined when unknown. */
+  private numericStringLength(length: number | string): number | undefined {
+    if (typeof length === "number") return length;
+    if (/^\d+$/.test(length)) return Number(length);
+    return (
+      this.options.globalConstants[length] ??
+      this.options.globalConstants[length.toUpperCase()]
+    );
+  }
+
+  /** Whether `expr` is a plain STRING / WSTRING variable whose declared length is known to be at least `length`. */
+  private holdsStringLength(expr: Expression, length: string): boolean {
+    const needed = this.numericStringLength(length);
+    if (
+      needed === undefined ||
+      expr.kind !== "VariableExpression" ||
+      this.stringRefParam(expr) !== undefined ||
+      expr.isDereference ||
+      expr.subscripts.length > 0 ||
+      expr.fieldAccess.length > 0
+    )
+      return false;
+    const type = this.currentScopeVarTypeRefs.get(expr.name.toUpperCase());
+    if (
+      type === undefined ||
+      type.arrayDimensions !== undefined ||
+      (type.referenceKind !== undefined && type.referenceKind !== "none") ||
+      !/^W?STRING$/i.test(type.name)
+    )
+      return false;
+    const held = this.numericStringLength(type.maxLength ?? 254);
+    return held !== undefined && held >= needed;
   }
 
   /**
@@ -4253,7 +4380,8 @@ export class CodeGenerator {
         lines.push(`auto ${name} = ${code};`);
         this.callTemporaries.set(call, name);
       }
-      const body = this.generateExpressionNode(expr);
+      const body =
+        this.callTemporaries.get(expr) ?? this.generateExpressionNode(expr);
       return `[&]() { ${lines.join(" ")} return ${body}; }()`;
     } finally {
       this.callTemporaries.clear();
@@ -4445,6 +4573,11 @@ export class CodeGenerator {
    */
   private generateVariableExpression(expr: VariableExpression): string {
     const nameUpper = expr.name.toUpperCase();
+
+    const stringRef = this.stringRefParam(expr);
+    if (stringRef !== undefined) {
+      return this.referenceTargets.has(expr) ? stringRef : `${stringRef}.get()`;
+    }
 
     if (expr.instancePath !== undefined) {
       const access = this.generateInstancePathRead(expr, expr.instancePath);
@@ -5285,7 +5418,10 @@ export class CodeGenerator {
   ): string[] {
     const method = this.findMethodDecl(typeName, methodName);
     if (method === undefined) {
-      return callArgs.map((a) => this.generateExpression(a.value));
+      return callArgs.map((a) => {
+        if (a.isOutput) this.referenceTargets.add(a.value);
+        return this.generateExpression(a.value);
+      });
     }
     return this.orderCallArguments(
       method.varBlocks,
@@ -5843,6 +5979,10 @@ export class CodeGenerator {
 
     // 0. ADR(x) → &(x) (CODESYS address-of operator)
     if (nameUpper === "ADR") {
+      const operand = expr.arguments[0]?.value;
+      const stringRef =
+        operand !== undefined ? this.stringRefParam(operand) : undefined;
+      if (stringRef !== undefined) return `${stringRef}.address()`;
       const args = expr.arguments.map((arg) =>
         this.generateExpression(arg.value),
       );
@@ -5984,6 +6124,7 @@ export class CodeGenerator {
 
   /** C++ of a call argument; warns when an output argument is not a variable. */
   private generateCallArgument(arg: Argument): string {
+    if (arg.isOutput) this.referenceTargets.add(arg.value);
     if (arg.isOutput && arg.value.kind !== "VariableExpression") {
       this.codegenWarnings.push({
         message: `Output argument '${arg.name ?? ""}' should be a variable, not an expression`,
@@ -6042,6 +6183,11 @@ export class CodeGenerator {
       callSpan,
       { calleeLabel },
     );
+    params.forEach((param, i) => {
+      const arg = slots[i];
+      if (arg !== undefined && param.direction !== "input")
+        this.referenceTargets.add(arg.value);
+    });
     const supplied = new Map<Argument, string>();
     for (const arg of callArgs) {
       if (slots.includes(arg))
@@ -6064,13 +6210,13 @@ export class CodeGenerator {
   }
 
   /**
-   * C++ of a VAR_IN_OUT or VAR_OUTPUT argument: for a STRING or WSTRING parameter, wrapped so that a variable of any
-   * length binds to the parameter's declared length (`iec_string_arg`, a copy written back after the call).
+   * C++ of a VAR_IN_OUT or VAR_OUTPUT argument: for a STRING or WSTRING parameter, bound through `iec_string_arg`
+   * (the variable itself when its capacity is at least the parameter's length, else a copy written back).
    */
   private stringParamArgument(type: TypeReference, generated: string): string {
-    const cppType = this.mapTypeRefToCpp(this.toParamTypeRef(type, true));
-    return /^(IECW?StringVar<[^<>]+>|IEC_W?STRING)$/.test(cppType)
-      ? `iec_string_arg<${cppType}>(${generated})`
+    const binding = this.stringParamBinding(type);
+    return binding !== undefined
+      ? `${binding.helper}<${binding.length}>(${generated})`
       : generated;
   }
 
@@ -6424,6 +6570,7 @@ export class CodeGenerator {
     this.currentScopeVarRefKinds.clear();
     this.currentScopeVarTypeRefs.clear();
     this.currentScopeExternals.clear();
+    this.stringRefParams.clear();
     this.inheritedMemberNames.clear();
     this.memberMangledNames.clear();
     this.registerInheritedMemberNames();
@@ -6496,11 +6643,38 @@ export class CodeGenerator {
     }
   }
 
+  /** Record the STRING / WSTRING VAR_IN_OUT and VAR_OUTPUT parameters among a function's or method's blocks. */
+  private registerStringRefParams(varBlocks: readonly VarBlock[]): void {
+    for (const block of varBlocks) {
+      if (block.blockType !== "VAR_IN_OUT" && block.blockType !== "VAR_OUTPUT")
+        continue;
+      for (const decl of block.declarations) {
+        if (this.stringParamBinding(decl.type) === undefined) continue;
+        for (const name of decl.names)
+          this.stringRefParams.set(name.toUpperCase(), name);
+      }
+    }
+  }
+
+  /** C++ name of a string reference parameter named by `expr` with no access path, else undefined. */
+  private stringRefParam(expr: Expression): string | undefined {
+    if (
+      expr.kind !== "VariableExpression" ||
+      expr.isDereference ||
+      expr.subscripts.length > 0 ||
+      expr.fieldAccess.length > 0 ||
+      (expr.accessChain !== undefined && expr.accessChain.length > 0)
+    )
+      return undefined;
+    return this.stringRefParams.get(expr.name.toUpperCase());
+  }
+
   /**
    * Exit the current scope, clearing variable type tracking.
    */
   private exitScope(): void {
     this.currentScopeVarTypes.clear();
+    this.stringRefParams.clear();
     this.currentScopeExternals.clear();
     this.inheritedMemberNames.clear();
   }
@@ -7062,6 +7236,7 @@ export class CodeGenerator {
       this.emit(`${indent}${shared.ptr}->write(${source});`);
       return;
     }
+    this.referenceTargets.add(target);
     this.emit(`${indent}${this.generateExpression(target)} = ${source};`);
   }
 

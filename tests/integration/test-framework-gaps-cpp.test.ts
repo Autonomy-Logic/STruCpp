@@ -674,8 +674,10 @@ ${CONFIG}`;
   });
 });
 
-describe.skipIf(!hasGpp)("enumerated values from project blocks in a test", () => {
-  const program = `
+describe.skipIf(!hasGpp)(
+  "enumerated values from project blocks in a test",
+  () => {
+    const program = `
 TYPE E_X : (eOne := 1, eTwo := 2); END_TYPE
 FUNCTION_BLOCK FB_A
 VAR_OUTPUT o : E_X; END_VAR
@@ -687,7 +689,7 @@ END_FUNCTION_BLOCK
 PROGRAM main
 END_PROGRAM
 ${CONFIG}`;
-  const tests = `
+    const tests = `
 TEST 'method result'
   VAR a : FB_A; r : E_X; END_VAR
   r := a.Get();
@@ -700,19 +702,24 @@ TEST 'block output'
   ASSERT_TRUE(r = E_X.eTwo);
 END_TEST
 `;
-  it("stores them in variables of the same type and runs", () => {
-    const { stdout, exitCode } = ran(runTests(program, tests, "test_enum.st"));
-    expect(stdout).toContain("2 tests, 2 passed, 0 failed");
-    expect(exitCode).toBe(0);
-  });
-});
+    it("stores them in variables of the same type and runs", () => {
+      const { stdout, exitCode } = ran(
+        runTests(program, tests, "test_enum.st"),
+      );
+      expect(stdout).toContain("2 tests, 2 passed, 0 failed");
+      expect(exitCode).toBe(0);
+    });
+  },
+);
 
-describe.skipIf(!hasGpp)("renamed OSCAT blocks next to the standard ones", () => {
-  const program = `
+describe.skipIf(!hasGpp)(
+  "renamed OSCAT blocks next to the standard ones",
+  () => {
+    const program = `
 PROGRAM main
 END_PROGRAM
 ${CONFIG}`;
-  const tests = `
+    const tests = `
 TEST 'OSCAT_ROUND rounds to N digits'
   ASSERT_NEAR(OSCAT_ROUND(IN := 3.14159, N := 2), 3.14, 0.0001);
   ASSERT_NEAR(OSCAT_ROUND(IN := -2.71828, N := 3), -2.718, 0.0001);
@@ -728,32 +735,34 @@ TEST 'standard ROUND and ATAN2 are unchanged'
   ASSERT_NEAR(ATAN2(IN1 := -1.0, IN2 := -1.0), -2.3561945, 0.0001);
 END_TEST
 `;
-  it("compiles and gives the right values", () => {
-    const { stdout, exitCode } = ran(
-      runTests(program, tests, "test_oscat_renames.st", { libraries: true }),
-    );
-    expect(stdout).toContain("3 tests, 3 passed, 0 failed");
-    expect(exitCode).toBe(0);
-  });
+    it("compiles and gives the right values", () => {
+      const { stdout, exitCode } = ran(
+        runTests(program, tests, "test_oscat_renames.st", { libraries: true }),
+      );
+      expect(stdout).toContain("3 tests, 3 passed, 0 failed");
+      expect(exitCode).toBe(0);
+    });
 
-  it("refuses OSCAT's old ROUND pins on the standard ROUND", () => {
-    const errors = refused(
-      runTests(
-        program,
-        "TEST 'old'\n  VAR r : REAL; END_VAR\n  r := ROUND(IN := 3.14159, N := 2);\nEND_TEST\n",
-        "test_oscat_old.st",
-        { libraries: true },
-      ),
-    );
-    expect(errors).toContainEqual(
-      expect.objectContaining({
-        file: "test_oscat_old.st",
-        line: 3,
-        message: "Named argument 'N' does not match any parameter of function 'ROUND'",
-      }),
-    );
-  });
-});
+    it("refuses OSCAT's old ROUND pins on the standard ROUND", () => {
+      const errors = refused(
+        runTests(
+          program,
+          "TEST 'old'\n  VAR r : REAL; END_VAR\n  r := ROUND(IN := 3.14159, N := 2);\nEND_TEST\n",
+          "test_oscat_old.st",
+          { libraries: true },
+        ),
+      );
+      expect(errors).toContainEqual(
+        expect.objectContaining({
+          file: "test_oscat_old.st",
+          line: 3,
+          message:
+            "Named argument 'N' does not match any parameter of function 'ROUND'",
+        }),
+      );
+    });
+  },
+);
 
 describe.skipIf(!hasGpp)(
   "functions with VAR_OUTPUT parameters in a test build",
@@ -1174,6 +1183,55 @@ END_TEST
         }),
       );
       expect(stdout).toContain("2 tests, 2 passed, 0 failed");
+      expect(exitCode).toBe(0);
+    });
+  },
+);
+
+describe.skipIf(!hasGpp)(
+  "STRING in-out arguments of functions in a test build",
+  () => {
+    const program = `
+FUNCTION Pop : STRING[10]
+VAR_IN_OUT s : STRING[10]; END_VAR
+Pop := LEFT(s, 1);
+s := MID(s, LEN(s) - 1, 2);
+END_FUNCTION
+FUNCTION ReadLen : INT
+VAR_IN_OUT s : STRING[10]; END_VAR
+ReadLen := LEN(s);
+END_FUNCTION
+PROGRAM main
+END_PROGRAM
+${CONFIG}`;
+    const tests = `
+TEST 'assignment from a function that also writes its in-out'
+VAR s : STRING := 'abc'; s5 : STRING[5] := 'abc'; END_VAR
+s := Pop(s);
+ASSERT_EQ(s, 'a');
+s5 := Pop(s5);
+ASSERT_EQ(s5, 'a');
+END_TEST
+TEST 'read-only in-out leaves a longer caller string alone'
+VAR s : STRING := 'abcdefghijklmnop'; n : INT; END_VAR
+n := ReadLen(s);
+ASSERT_EQ(n, 16);
+ASSERT_EQ(s, 'abcdefghijklmnop');
+END_TEST
+TEST 'a mocked function leaves the in-out unchanged'
+VAR s : STRING := 'abcdefghijklmnop'; n : INT; END_VAR
+MOCK_FUNCTION ReadLen RETURNS 7;
+n := ReadLen(s);
+ASSERT_EQ(n, 7);
+ASSERT_EQ(s, 'abcdefghijklmnop');
+END_TEST
+`;
+
+    it("binds the caller's variable through the dispatch wrapper and runs", () => {
+      const { stdout, exitCode } = ran(
+        runTests(program, tests, "test_string_inouts.st"),
+      );
+      expect(stdout).toContain("3 tests, 3 passed, 0 failed");
       expect(exitCode).toBe(0);
     });
   },

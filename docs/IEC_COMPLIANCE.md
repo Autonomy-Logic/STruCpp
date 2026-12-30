@@ -60,8 +60,8 @@ STruC++ implements the Structured Text (ST) language from IEC 61131-3. This docu
 | VAR | Supported | Local variables |
 | VAR_INPUT | Supported | Input parameters |
 | VAR_OUTPUT | Supported | Output parameters |
-| VAR_IN_OUT | Supported | Pass-by-reference parameters |
-| VAR_EXTERNAL | Supported | References either a CONFIGURATION or a file-level VAR_GLOBAL |
+| VAR_IN_OUT | Supported | Pass-by-reference parameters. A STRING[n] / WSTRING[n] in-out or output of a function or method takes a variable of any length: one of at least n characters (a plain STRING included) is the parameter itself, and the callee may then write up to that variable's own length; a shorter one goes through a copy of n characters, written back (truncated) when the call returns, before the rest of the statement reads it. An override may change such a parameter's length up to 254; above 254 it must keep the overridden method's length |
+| VAR_EXTERNAL | Supported | References either a CONFIGURATION or a file-level VAR_GLOBAL, and must be declared with that global's type: STRING lengths (STRING is STRING[254]), array bounds and element types, references and named types all count; an alias, a named array with literal bounds and an elementary synonym (TOD for TIME_OF_DAY) count as what they name. A difference is a compile error naming both types |
 | VAR_GLOBAL | Supported | Global variables (CONFIGURATION-scoped or file-level). Both kinds are shared between tasks the same way: each access, including a call on a function block instance, is atomic under the global's own lock |
 | CONSTANT | Supported | Compile-time constants |
 | RETAIN | Supported | Allowed on `VAR`, `VAR_INPUT`, `VAR_OUTPUT` and `VAR_GLOBAL`, per IEC 61131-3. Rejected on `VAR_IN_OUT` / `VAR_TEMP` / `VAR_EXTERNAL`, and inside a `FUNCTION` or `METHOD` (no instance, nothing to retain). `VAR_TEMP` starts at its initial value on every call |
