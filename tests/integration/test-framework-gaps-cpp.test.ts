@@ -663,6 +663,39 @@ ${CONFIG}`;
   });
 });
 
+describe.skipIf(!hasGpp)("enumerated values from project blocks in a test", () => {
+  const program = `
+TYPE E_X : (eOne := 1, eTwo := 2); END_TYPE
+FUNCTION_BLOCK FB_A
+VAR_OUTPUT o : E_X; END_VAR
+METHOD PUBLIC Get : E_X
+Get := E_X.eTwo;
+END_METHOD
+o := E_X.eTwo;
+END_FUNCTION_BLOCK
+PROGRAM main
+END_PROGRAM
+${CONFIG}`;
+  const tests = `
+TEST 'method result'
+  VAR a : FB_A; r : E_X; END_VAR
+  r := a.Get();
+  ASSERT_EQ(TO_INT(r), 2, 'eTwo');
+END_TEST
+TEST 'block output'
+  VAR a : FB_A; r : E_X; END_VAR
+  a();
+  r := a.o;
+  ASSERT_TRUE(r = E_X.eTwo);
+END_TEST
+`;
+  it("stores them in variables of the same type and runs", () => {
+    const { stdout, exitCode } = ran(runTests(program, tests, "test_enum.st"));
+    expect(stdout).toContain("2 tests, 2 passed, 0 failed");
+    expect(exitCode).toBe(0);
+  });
+});
+
 describe.skipIf(!hasGpp)("renamed OSCAT blocks next to the standard ones", () => {
   const program = `
 PROGRAM main

@@ -3692,6 +3692,7 @@ export class SemanticAnalyzer {
     this.errors = [];
     this.warnings = [];
     this.symbolTables = sourceSymbolTables;
+    this.typeChecker = new TypeChecker(this.symbolTables, this.stdRegistry);
 
     // Build enum member map from source symbol tables for bare enum resolution
     this.enumMemberMap = buildEnumMemberMap(
