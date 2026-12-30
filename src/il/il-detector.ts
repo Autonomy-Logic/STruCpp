@@ -249,7 +249,6 @@ export function extractPOURegions(source: string): ExtractPOURegionsResult {
       const pouMasked = upperMasked.substring(pouStart, closeStart);
       const lastEndVarIdx = pouMasked.lastIndexOf("END_VAR");
 
-      // Inline SFC blocks precede the body; the body starts after the last one.
       let blocksEnd = -1;
       for (const blockClose of ["END_ACTION", "END_TRANSITION"]) {
         const idx = lastKeywordIndex(pouMasked, blockClose);
@@ -292,7 +291,6 @@ export function extractPOURegions(source: string): ExtractPOURegionsResult {
         .substring(0, pouStart + bodyStart)
         .split("\n").length;
 
-      // With inline blocks, the region is the body only.
       const nested = blocksEnd >= 0;
       regions.push({
         startOffset: nested ? pouStart + bodyStart : pouStart,
@@ -309,7 +307,6 @@ export function extractPOURegions(source: string): ExtractPOURegionsResult {
     }
   }
 
-  // SFC blocks: header line to END_ keyword; body after the header (or after a VAR block).
   const blockRe =
     /^[ \t]*(ACTION|TRANSITION)[ \t]+\w+[ \t]*:?[ \t]*(?:\r?\n|$)/gim;
   let block: RegExpExecArray | null;

@@ -307,7 +307,6 @@ function lowerParent(
     }
   }
 
-  // Variables propagate along block calls; call cycles are refused.
   const resolved = new Set<string>();
   const visiting = new Set<string>();
   const resolve = (upper: string): Set<string> => {
@@ -372,7 +371,6 @@ function lowerParent(
     referenceKind: "none",
   });
   const renameResult = (block: SfcBlockDeclaration, name: string): void => {
-    // Transition name = result variable.
     const own = block.name.toUpperCase();
     for (const statement of block.body) {
       walkAST(statement, (node) => {

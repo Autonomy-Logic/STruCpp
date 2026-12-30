@@ -3703,7 +3703,6 @@ export class SemanticAnalyzer {
 
     const context = testBuildContextOf(sourceSymbolTables);
     const typeScope = this.buildTestTypeScope(testFile);
-    // CONFIGURATION globals are not in the symbol tables; a test reaches them by name.
     const globalsScope = this.buildTestScope(
       (context?.ast.configurations ?? []).flatMap((c) =>
         c.varBlocks.filter((b) => b.blockType === "VAR_GLOBAL"),
@@ -3753,7 +3752,6 @@ export class SemanticAnalyzer {
       bodies.push({ body: tc.body, scope: testScope });
     }
 
-    // Type and call checks, as on a POU body, once the names resolve.
     if (!this.errors.some((e) => e.severity === "error")) {
       for (const { body, scope } of bodies) {
         this.typeCheckTestBody(body, scope, context?.ast);

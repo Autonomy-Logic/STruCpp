@@ -93,7 +93,6 @@ export class TestCodeGenerator extends CodeGenerator {
     for (const [name, typeName] of varTypes) {
       this.currentScopeVarTypes.set(name.toUpperCase(), typeName);
     }
-    // A test reaches the CONFIGURATION globals by name, as a POU does through VAR_EXTERNAL.
     this.currentScopeExternals.clear();
     for (const name of this.configurationGlobalNames()) {
       if (!this.currentScopeVarTypes.has(name)) {

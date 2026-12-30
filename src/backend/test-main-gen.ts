@@ -217,7 +217,6 @@ export function generateTestMain(
     lines.push("");
   }
 
-  // Every TEST starts from the shared globals' initial values.
   const globalResets = testCodegen.globalResetStatements();
   if (globalResets.length > 0) {
     lines.push(`static void ${RESET_GLOBALS_FUNCTION}() {`);
@@ -651,8 +650,6 @@ class TestFunctionGenerator {
         lines.push(`${this.indent}${this.returnStatement}`);
         break;
       default:
-        // Delegate all other statements to production codegen; the handler
-        // emits the ASSERT_* and RETURN nested in its control statements.
         this.testCodegen.clearOutput();
         this.testCodegen.setTestStatementHandler((nested, indent) =>
           this.emitNestedTestStatement(nested, indent),
