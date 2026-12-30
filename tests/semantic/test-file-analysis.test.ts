@@ -638,3 +638,68 @@ END_CONFIGURATION
     expect(errors).toEqual([]);
   });
 });
+
+// =============================================================================
+// Enumerated results of project blocks in a test body
+// =============================================================================
+
+describe("analyzeTestFile - enumerated values from project blocks", () => {
+  const SOURCE = `
+TYPE E_X : (eOne := 1, eTwo := 2); END_TYPE
+TYPE E_Y : (yOne := 1, yTwo := 2); END_TYPE
+TYPE S_X : STRUCT v : INT; END_STRUCT; END_TYPE
+FUNCTION_BLOCK FB_A
+VAR_OUTPUT o : E_X; END_VAR
+METHOD PUBLIC Get : E_X
+Get := E_X.eTwo;
+END_METHOD
+METHOD PUBLIC GetY : E_Y
+GetY := E_Y.yTwo;
+END_METHOD
+METHOD PUBLIC GetS : S_X
+GetS.v := 2;
+END_METHOD
+o := E_X.eTwo;
+END_FUNCTION_BLOCK
+FUNCTION F_Get : E_X
+F_Get := E_X.eTwo;
+END_FUNCTION
+`;
+
+  it("accepts a method's enumerated result stored in a variable of that type", () => {
+    const { errors } = analyzeTest(
+      SOURCE,
+      "TEST 'm'\n  VAR a : FB_A; r : E_X; END_VAR\n  r := a.Get();\n  ASSERT_EQ(TO_INT(r), 2, 'eTwo');\nEND_TEST\n",
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it("accepts an enumerated VAR_OUTPUT of a block stored in a variable of that type", () => {
+    const { errors } = analyzeTest(
+      SOURCE,
+      "TEST 'o'\n  VAR a : FB_A; r : E_X; END_VAR\n  a();\n  r := a.o;\nEND_TEST\n",
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it("accepts a function's enumerated result and a method's structure result", () => {
+    const { errors } = analyzeTest(
+      SOURCE,
+      "TEST 'f'\n  VAR a : FB_A; r : E_X; s : S_X; END_VAR\n  r := F_Get();\n  s := a.GetS();\nEND_TEST\n",
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it("still rejects a method's result of another enumerated type", () => {
+    const { errors } = analyzeTest(
+      SOURCE,
+      "TEST 'y'\n  VAR a : FB_A; r : E_X; END_VAR\n  r := a.GetY();\nEND_TEST\n",
+    );
+    expect(errors).toContainEqual(
+      expect.objectContaining({
+        line: 3,
+        message: "Cannot assign E_Y to E_X",
+      }),
+    );
+  });
+});
