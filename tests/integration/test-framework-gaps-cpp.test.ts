@@ -1054,6 +1054,132 @@ END_TEST
 );
 
 describe.skipIf(!hasGpp)(
+  "a CONFIGURATION global function block instance invoked from a test",
+  () => {
+    const program = `
+FUNCTION_BLOCK Counter
+VAR_INPUT step : INT; END_VAR
+VAR_OUTPUT total : INT; END_VAR
+METHOD PUBLIC Clear
+  total := 0;
+END_METHOD
+METHOD PUBLIC Doubled : INT
+  Doubled := total * 2;
+END_METHOD
+total := total + step;
+END_FUNCTION_BLOCK
+PROGRAM main
+VAR_EXTERNAL gtn : TON; gcnt : Counter; END_VAR
+gtn(IN := TRUE, PT := T#1ms);
+gcnt(step := 100);
+END_PROGRAM
+CONFIGURATION Config0
+  VAR_GLOBAL
+    gtn : TON;
+    gcnt : Counter;
+    gcnts : ARRAY[1..3] OF Counter;
+    gtns : ARRAY[0..1] OF TON;
+  END_VAR
+  RESOURCE Res0 ON PLC
+    TASK task0(INTERVAL := T#20ms, PRIORITY := 1);
+    PROGRAM inst0 WITH task0 : main;
+  END_RESOURCE
+END_CONFIGURATION
+`;
+    const tests = `
+TEST 'standard block, named arguments, state kept within the test'
+  gtn(IN := TRUE, PT := T#1ms);
+  ASSERT_FALSE(gtn.Q);
+  ADVANCE_TIME(T#2ms);
+  gtn(IN := TRUE, PT := T#1ms);
+  ASSERT_TRUE(gtn.Q);
+END_TEST
+TEST 'state is reset before each test'
+  ASSERT_FALSE(gtn.Q);
+  ASSERT_EQ(gcnt.total, 0);
+  ASSERT_EQ(gcnts[2].total, 0);
+END_TEST
+TEST 'project block, named and positional arguments, output capture'
+  VAR k : INT; END_VAR
+  gcnt(step := 2);
+  gcnt(3);
+  gcnt(step := 4, total => k);
+  ASSERT_EQ(gcnt.total, 9);
+  ASSERT_EQ(k, 9);
+END_TEST
+TEST 'array element calls'
+  VAR i : INT := 3; END_VAR
+  gcnts[1](step := 1);
+  gcnts[2](5);
+  gcnts[i](step := 7);
+  gcnts[i](step := 1);
+  ASSERT_EQ(gcnts[1].total, 1);
+  ASSERT_EQ(gcnts[2].total, 5);
+  ASSERT_EQ(gcnts[3].total, 8);
+  gtns[1](IN := TRUE, PT := T#1ms);
+  ADVANCE_TIME(T#2ms);
+  gtns[1](IN := TRUE, PT := T#1ms);
+  ASSERT_TRUE(gtns[1].Q);
+  ASSERT_FALSE(gtns[0].Q);
+END_TEST
+TEST 'method calls'
+  VAR d : INT; END_VAR
+  gcnt(step := 5);
+  d := gcnt.Doubled();
+  ASSERT_EQ(d, 10);
+  gcnt.Clear();
+  ASSERT_EQ(gcnt.total, 0);
+  gcnts[2](step := 4);
+  ASSERT_EQ(gcnts[2].Doubled(), 8);
+END_TEST
+TEST 'program instance and test share the global'
+  VAR m : main; END_VAR
+  m();
+  gcnt(step := 1);
+  ASSERT_EQ(gcnt.total, 101);
+END_TEST
+`;
+    const setupTests = `
+SETUP
+  gcnt(step := 10);
+  gcnts[2](3);
+END_SETUP
+TEARDOWN
+  gcnt(step := 1000);
+  gcnt.Clear();
+END_TEARDOWN
+TEST 'setup calls are seen by the test'
+  gcnt(step := 1);
+  ASSERT_EQ(gcnt.total, 11);
+  ASSERT_EQ(gcnts[2].total, 3);
+END_TEST
+TEST 'each test starts from the setup again'
+  ASSERT_EQ(gcnt.total, 10);
+  ASSERT_EQ(gcnts[2].total, 3);
+END_TEST
+`;
+
+    it("builds and runs the calls from TEST bodies", () => {
+      const { stdout, exitCode } = ran(
+        runTests(program, tests, "test_global_fb.st", { libraries: true }),
+      );
+      expect(stdout).toContain("6 tests, 6 passed, 0 failed");
+      expect(exitCode).toBe(0);
+    });
+
+    it("builds and runs the calls from SETUP and TEARDOWN", () => {
+      const { stdout, exitCode } = ran(
+        runTests(program, setupTests, "test_global_fb_setup.st", {
+          libraries: true,
+        }),
+      );
+      expect(stdout).toContain("2 tests, 2 passed, 0 failed");
+      expect(exitCode).toBe(0);
+    });
+  },
+);
+
+describe.skipIf(!hasGpp)(
   "STRING in-out arguments of functions in a test build",
   () => {
     const program = `

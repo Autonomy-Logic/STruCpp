@@ -984,3 +984,67 @@ describe("ASSERT_* and RETURN nested in control statements", () => {
     expect(code).not.toMatch(/return;/);
   });
 });
+
+describe("a CONFIGURATION global function block instance called in a TEST", () => {
+  function generateFor(testSource: string): string {
+    const compiled = compile(
+      `FUNCTION_BLOCK Counter
+VAR_INPUT step : INT; END_VAR
+VAR_OUTPUT total : INT; END_VAR
+total := total + step;
+END_FUNCTION_BLOCK
+PROGRAM main
+END_PROGRAM
+CONFIGURATION Config0
+  VAR_GLOBAL gc : Counter; gcs : ARRAY[1..2] OF Counter; END_VAR
+  RESOURCE Res0 ON PLC
+    TASK task0(INTERVAL := T#20ms, PRIORITY := 1);
+    PROGRAM inst0 WITH task0 : main;
+  END_RESOURCE
+END_CONFIGURATION
+`,
+      { isTestBuild: true },
+    );
+    expect(compiled.errors.map((e) => e.message)).toEqual([]);
+    const parsed = parseTestFile(testSource, "t.st");
+    expect(parsed.errors).toEqual([]);
+    const { ast } = compiled;
+    const { testFile } = parsed;
+    if (ast === undefined || testFile === undefined) {
+      throw new Error("compile or test parse produced no result");
+    }
+    const { pous } = buildPOUInfoFromAST(ast);
+    return generateTestMain([testFile], {
+      headerFileName: "generated.hpp",
+      pous,
+      ast,
+      isTestBuild: true,
+    });
+  }
+
+  it("invokes the instance under the global's lock, named and positional", () => {
+    const code = generateFor(
+      "TEST 't'\n  gc(step := 2);\n  gc(3);\nEND_TEST\n",
+    );
+    expect(code).toContain("(&strucpp::GC)->with_lock([&](auto* __glk) {");
+    expect(code).toContain("auto& __gfb = (*__glk);");
+    expect(code).toContain("__gfb.STEP = __gfb_0;");
+    expect(code).toContain("__gfb.STEP = __gfb_1;");
+    expect(code).not.toMatch(/\bGC\(/);
+  });
+
+  it("invokes an element of a global array of instances", () => {
+    const code = generateFor("TEST 't'\n  gcs[2](step := 4);\nEND_TEST\n");
+    expect(code).toContain("(&strucpp::GCS)->with_lock([&](auto* __glk) {");
+    expect(code).toContain("auto& __gfb = (*__glk).at(2);");
+    expect(code).not.toMatch(/\bGCS\(/);
+  });
+
+  it("lets a test variable of the same name hide the global", () => {
+    const code = generateFor(
+      "TEST 't'\n  VAR gc : Counter; END_VAR\n  gc(step := 2);\nEND_TEST\n",
+    );
+    expect(code).not.toContain("(&strucpp::GC)");
+    expect(code).toContain("GC.STEP = 2;");
+  });
+});
