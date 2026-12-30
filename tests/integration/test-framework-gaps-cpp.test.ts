@@ -1052,3 +1052,52 @@ END_TEST
     });
   },
 );
+
+describe.skipIf(!hasGpp)(
+  "STRING in-out arguments of functions in a test build",
+  () => {
+    const program = `
+FUNCTION Pop : STRING[10]
+VAR_IN_OUT s : STRING[10]; END_VAR
+Pop := LEFT(s, 1);
+s := MID(s, LEN(s) - 1, 2);
+END_FUNCTION
+FUNCTION ReadLen : INT
+VAR_IN_OUT s : STRING[10]; END_VAR
+ReadLen := LEN(s);
+END_FUNCTION
+PROGRAM main
+END_PROGRAM
+${CONFIG}`;
+    const tests = `
+TEST 'assignment from a function that also writes its in-out'
+VAR s : STRING := 'abc'; s5 : STRING[5] := 'abc'; END_VAR
+s := Pop(s);
+ASSERT_EQ(s, 'a');
+s5 := Pop(s5);
+ASSERT_EQ(s5, 'a');
+END_TEST
+TEST 'read-only in-out leaves a longer caller string alone'
+VAR s : STRING := 'abcdefghijklmnop'; n : INT; END_VAR
+n := ReadLen(s);
+ASSERT_EQ(n, 16);
+ASSERT_EQ(s, 'abcdefghijklmnop');
+END_TEST
+TEST 'a mocked function leaves the in-out unchanged'
+VAR s : STRING := 'abcdefghijklmnop'; n : INT; END_VAR
+MOCK_FUNCTION ReadLen RETURNS 7;
+n := ReadLen(s);
+ASSERT_EQ(n, 7);
+ASSERT_EQ(s, 'abcdefghijklmnop');
+END_TEST
+`;
+
+    it("binds the caller's variable through the dispatch wrapper and runs", () => {
+      const { stdout, exitCode } = ran(
+        runTests(program, tests, "test_string_inouts.st"),
+      );
+      expect(stdout).toContain("3 tests, 3 passed, 0 failed");
+      expect(exitCode).toBe(0);
+    });
+  },
+);

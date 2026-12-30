@@ -47,6 +47,7 @@
 #include "iec_types.hpp"
 #include "iec_var.hpp"
 #include "iec_traits.hpp"
+#include "iec_string_ref.hpp"
 
 namespace strucpp {
 
@@ -515,51 +516,18 @@ private:
 
 using STRING_VAR = IECStringVar<254>;
 
-/**
- * A STRING or WSTRING VAR_IN_OUT or VAR_OUTPUT argument whose variable has another length than the parameter.
- * The callee binds a copy of the parameter's type, which is written back to the variable, truncated, when the
- * call's full expression ends. A callee whose parameter has the variable's own type binds the variable itself.
- */
-template<typename Param, typename Target>
-class IECStringArgCopy {
-public:
-    explicit IECStringArgCopy(Target& target) noexcept : target_(&target), value_(), direct_(false) {
-        value_ = target;
-    }
-    IECStringArgCopy(IECStringArgCopy&& other) noexcept
-        : target_(other.target_), value_(other.value_), direct_(other.direct_) {
-        other.target_ = nullptr;
-    }
-    IECStringArgCopy(const IECStringArgCopy&) = delete;
-    IECStringArgCopy& operator=(const IECStringArgCopy&) = delete;
-    IECStringArgCopy& operator=(IECStringArgCopy&&) = delete;
-    ~IECStringArgCopy() {
-        if (target_ != nullptr && !direct_) *target_ = value_;
-    }
+/** Length-erased reference to a STRING variable of any capacity, read through an `IECString<K>` window. */
+template<size_t K>
+using IECStringRef = IECBasicStringRef<CHAR_t, IECString, IECStringVar, K>;
 
-    operator Param&() noexcept { return value_; }
+/** C++ type of a STRING[N] VAR_IN_OUT or VAR_OUTPUT parameter: the same type for every N up to 254. */
+template<size_t N>
+using IECStringParam = IECStringRef<(N > 254 ? N : 254)>;
 
-    operator Target&() noexcept {
-        direct_ = true;
-        return *target_;
-    }
-
-private:
-    Target* target_;
-    Param value_;
-    bool direct_;
-};
-
-/** A VAR_IN_OUT or VAR_OUTPUT STRING or WSTRING argument whose variable has the parameter's type: the variable. */
-template<typename Param>
-Param& iec_string_arg(Param& target) noexcept {
-    return target;
-}
-
-/** A VAR_IN_OUT or VAR_OUTPUT STRING or WSTRING argument whose variable has another length: a copy written back. */
-template<typename Param, typename Target, std::enable_if_t<!std::is_same<Param, Target>::value, int> = 0>
-IECStringArgCopy<Param, Target> iec_string_arg(Target& target) noexcept {
-    return IECStringArgCopy<Param, Target>(target);
+/** A STRING VAR_IN_OUT or VAR_OUTPUT argument for a parameter of declared length N (see IECBasicStringArg). */
+template<size_t N, typename Target>
+IECBasicStringArg<CHAR_t, IECString, IECStringVar, N, Target> iec_string_arg(Target& target) noexcept {
+    return IECBasicStringArg<CHAR_t, IECString, IECStringVar, N, Target>(target);
 }
 
 // Deferred definition: IECString::operator=(const IECStringVar<OtherLen>&)

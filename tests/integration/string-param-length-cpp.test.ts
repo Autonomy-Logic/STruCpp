@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Autonomy®
 /**
  * STRING[n] and WSTRING[n] VAR_IN_OUT and VAR_OUTPUT parameters of functions and methods take a variable of any
- * length: a variable of the declared length is bound directly, any other one through a copy of the declared length
- * that is written back, truncated, after the call.
+ * length: a variable of at least the declared length is bound directly (the callee then writes up to the variable's
+ * own length), a shorter one through a copy of the declared length that is written back, truncated, after the call.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import * as fs from "fs";
@@ -151,14 +151,14 @@ int main() {
 }`,
       );
       expect(out.split("\n")).toEqual([
-        "3 3 3 9 9 9 20 9 2 9 ",
+        "3 3 3 9 9 9 37 9 2 9 ",
         "o1=[abcdefghij]",
         "o2=[abcdefghij]",
         "o3=[abcde]",
         "i1=[ab-123456]",
         "i2=[ab-123456]",
         "i3=[ab-12]",
-        "long=[abcdefghijklmnopqrst]",
+        "long=[abcdefghijklmnopqrstuvwxyz0123-123456]",
         "pos=[ab-123456]",
         "stmt=[abcdefghij]",
         "c1=[-123456]",
@@ -252,7 +252,7 @@ int main() {
       expect(out).toBe("27 [ab-123456] [ab-12] [ab-123456]");
     });
 
-    it("binds the variable itself to a callee whose parameter has the variable's own type", () => {
+    it("binds a callee built before references: the variable itself when it has the parameter's type, else a copy", () => {
       const out = compileAndRunStandalone({
         tempDir,
         pchPath,
@@ -264,12 +264,13 @@ static int built_with_full_length(IECStringVar<254>& s) { s = CONCAT(s, IECStrin
         mainCode: `#include <cstdio>
 int main() {
   IECStringVar<254> a("ab");
-  int n = built_with_full_length(iec_string_arg<IECStringVar<20>>(a));
-  std::printf("%d [%s]\\n", n, a.c_str());
+  IECStringVar<3> b("ab");
+  int n = built_with_full_length(iec_string_arg<254>(a)) + built_with_full_length(iec_string_arg<254>(b));
+  std::printf("%d [%s] [%s]\\n", n, a.c_str(), b.c_str());
   return 0;
 }`,
       });
-      expect(out).toBe("1 [ab-x]");
+      expect(out).toBe("2 [ab-x] [ab-]");
     });
   },
 );
