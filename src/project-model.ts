@@ -21,8 +21,13 @@ import type {
   VarBlock,
   VarDeclaration,
   Expression,
+  TypeDeclaration,
 } from "./frontend/ast.js";
 import type { CompileError, SourceSpan } from "./types.js";
+import {
+  externalTypeMismatch,
+  typeDeclarationMap,
+} from "./semantic/declared-type.js";
 
 // =============================================================================
 // Project Model Interfaces
@@ -472,6 +477,15 @@ export class ProjectModelBuilder {
   /** File-level VAR_GLOBALs by upper-case name — see collectFileScopeGlobals. */
   private fileScopeGlobals: Map<string, ProjectVarDeclaration> = new Map();
 
+  /** The unit's type declarations by upper-case name, to compare declared types through aliases. */
+  private typeDeclarations: Map<string, TypeDeclaration> = new Map();
+
+  /** FUNCTION VAR_EXTERNALs that refer to no file-level global, checked against configuration globals. */
+  private functionExternals: Array<{
+    ext: VarExternalDeclaration;
+    ownerLabel: string;
+  }> = [];
+
   /**
    * Build the project model from an AST.
    */
@@ -483,6 +497,8 @@ export class ProjectModelBuilder {
     this.functionBlocks = new Map();
     this.configurations = [];
     this.fileScopeGlobals = collectFileScopeGlobals(ast);
+    this.typeDeclarations = typeDeclarationMap(ast.types);
+    this.functionExternals = [];
 
     // First pass: collect all program, function, and function block declarations
     for (const prog of ast.programs) {
@@ -585,6 +601,16 @@ export class ProjectModelBuilder {
     const parameters: ProjectVarDeclaration[] = [];
 
     for (const block of func.varBlocks) {
+      if (block.blockType === "VAR_EXTERNAL") {
+        for (const decl of block.declarations) {
+          for (const varName of decl.names) {
+            this.checkFunctionExternal(
+              this.convertVarExternal(varName, decl),
+              `function '${func.name}'`,
+            );
+          }
+        }
+      }
       if (block.blockType === "VAR_INPUT") {
         for (const decl of block.declarations) {
           for (const varName of decl.names) {
@@ -822,14 +848,42 @@ export class ProjectModelBuilder {
       varExternal.push(ext);
       return;
     }
-    if (fileScope.typeName.toUpperCase() !== ext.typeName.toUpperCase()) {
-      this.addError(
-        `Type mismatch for VAR_EXTERNAL '${ext.name}' in ${ownerLabel}: expected '${fileScope.typeName}' but found '${ext.typeName}'`,
-        ext.sourceSpan?.startLine ?? 0,
-        ext.sourceSpan?.startCol ?? 0,
-        ext.sourceSpan?.file,
-      );
-    }
+    this.checkExternalType(ext, ownerLabel, fileScope);
+  }
+
+  /**
+   * A FUNCTION's VAR_EXTERNAL: its type is checked against the file-level global of its name here, or against the
+   * configuration global once every configuration is known. A function's reference to no global is left as it was.
+   */
+  private checkFunctionExternal(
+    ext: VarExternalDeclaration,
+    ownerLabel: string,
+  ): void {
+    const fileScope = this.fileScopeGlobals.get(ext.name.toUpperCase());
+    if (fileScope) this.checkExternalType(ext, ownerLabel, fileScope);
+    else this.functionExternals.push({ ext, ownerLabel });
+  }
+
+  /** Report a VAR_EXTERNAL whose declared type is not the type of the global it refers to. */
+  private checkExternalType(
+    ext: VarExternalDeclaration,
+    ownerLabel: string,
+    global: ProjectVarDeclaration,
+  ): void {
+    const message = externalTypeMismatch(
+      ext.name,
+      ownerLabel,
+      ext,
+      global,
+      this.typeDeclarations,
+    );
+    if (message === undefined) return;
+    this.addError(
+      message,
+      ext.sourceSpan?.startLine ?? 0,
+      ext.sourceSpan?.startCol ?? 0,
+      ext.sourceSpan?.file,
+    );
   }
 
   /**
@@ -839,7 +893,11 @@ export class ProjectModelBuilder {
     // Build a map of all global variables across all configurations
     const globalVarMap = new Map<
       string,
-      { typeName: string; configName: string }
+      {
+        typeName: string;
+        configName: string;
+        declaration: ProjectVarDeclaration;
+      }
     >();
 
     for (const config of this.configurations) {
@@ -862,6 +920,7 @@ export class ProjectModelBuilder {
           globalVarMap.set(key, {
             typeName: globalVar.typeName,
             configName: config.name,
+            declaration: globalVar,
           });
         }
       }
@@ -884,6 +943,11 @@ export class ProjectModelBuilder {
         globalVarMap,
       );
     }
+    for (const { ext, ownerLabel } of this.functionExternals) {
+      const globalVar = globalVarMap.get(ext.name.toUpperCase());
+      if (globalVar)
+        this.checkExternalType(ext, ownerLabel, globalVar.declaration);
+    }
   }
 
   /**
@@ -894,7 +958,14 @@ export class ProjectModelBuilder {
   private checkVarExternalReferences(
     externals: VarExternalDeclaration[],
     ownerLabel: string,
-    globalVarMap: Map<string, { typeName: string; configName: string }>,
+    globalVarMap: Map<
+      string,
+      {
+        typeName: string;
+        configName: string;
+        declaration: ProjectVarDeclaration;
+      }
+    >,
   ): void {
     for (const ext of externals) {
       const globalVar = globalVarMap.get(ext.name.toUpperCase());
@@ -907,15 +978,8 @@ export class ProjectModelBuilder {
           span?.startCol ?? 0,
           span?.file,
         );
-      } else if (
-        globalVar.typeName.toUpperCase() !== ext.typeName.toUpperCase()
-      ) {
-        this.addError(
-          `Type mismatch for VAR_EXTERNAL '${ext.name}' in ${ownerLabel}: expected '${globalVar.typeName}' but found '${ext.typeName}'`,
-          span?.startLine ?? 0,
-          span?.startCol ?? 0,
-          span?.file,
-        );
+      } else {
+        this.checkExternalType(ext, ownerLabel, globalVar.declaration);
       }
     }
   }

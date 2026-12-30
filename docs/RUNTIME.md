@@ -145,6 +145,20 @@ class IECWString {
 
 Fixed-capacity strings matching IEC semantics. `N` defaults to 254 (IEC standard) but can be parameterized via `STRING(100)` declarations. String functions (LEFT, RIGHT, MID, CONCAT, FIND, etc.) have explicit overloads for `IECString<N>` to work around C++ template deduction limitations with implicit conversions.
 
+### String parameters (`iec_string_ref.hpp`)
+
+A STRING[n] / WSTRING[n] `VAR_IN_OUT` or `VAR_OUTPUT` of a function or method is an `IECStringParam<n>` /
+`IECWStringParam<n>`: a reference to the caller's `IECStringVar<M>` of any capacity M, holding the variable's address
+and the operations of its exact type (no cast between template instantiations). Its C++ type is
+`IECStringRef<max(n, 254)>`, so every length up to 254 gives the same signature. `get()` returns the value as an
+`IECString<max(n, 254)>`; assignment writes it, truncated to M; `address()` is the variable's address (ADR).
+
+A call site binds such a parameter with `iec_string_arg<n>(variable)` (`iec_wstring_arg` for WSTRING): directly when
+the variable's capacity is at least n, otherwise through a copy of capacity n that the helper writes back, truncated,
+when it is destroyed. The generated code evaluates a call that may copy before the rest of its statement, so the
+write-back lands first. The helper also converts to `IECStringVar<n>&`, the parameter type of archives built before
+these references (by 1.0.0, whose manifests carry no length: n = 254).
+
 ## Array Types (`iec_array.hpp`)
 
 ```cpp
@@ -245,6 +259,7 @@ The interactive REPL binary uses [isocline](https://github.com/daanx/isocline) (
 | `iec_traits.hpp` | Type category traits |
 | `iec_string.hpp` | STRING type and functions |
 | `iec_wstring.hpp` | WSTRING type and functions |
+| `iec_string_ref.hpp` | STRING / WSTRING in-out and output parameter references |
 | `iec_char.hpp` | CHAR type |
 | `iec_array.hpp` | Array templates (1D, 2D, 3D) |
 | `iec_struct.hpp` | Struct support |
