@@ -87,16 +87,21 @@ export class TestCodeGenerator extends CodeGenerator {
     this.setupVarNames.clear();
   }
 
-  /** Populate the scope's variable→type map for POU invocation detection. */
+  /**
+   * Populate the scope's variable→type map for POU invocation detection. A
+   * CONFIGURATION global not hidden by a test variable enters the scope as a
+   * POU's VAR_EXTERNAL does: typed, and accessed through its GlobalVar.
+   */
   setScopeFromVarTypes(varTypes: Map<string, string>): void {
     this.currentScopeVarTypes.clear();
     for (const [name, typeName] of varTypes) {
       this.currentScopeVarTypes.set(name.toUpperCase(), typeName);
     }
     this.currentScopeExternals.clear();
-    for (const name of this.configurationGlobalNames()) {
+    for (const [name, typeName] of this.configurationGlobalTypes()) {
       if (!this.currentScopeVarTypes.has(name)) {
         this.currentScopeExternals.add(name);
+        this.currentScopeVarTypes.set(name, typeName);
       }
     }
   }

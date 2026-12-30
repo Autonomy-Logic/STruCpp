@@ -3214,9 +3214,14 @@ export class CodeGenerator {
     });
   }
 
-  /** Upper-cased names of the CONFIGURATION VAR_GLOBALs this unit defines. */
-  protected configurationGlobalNames(): string[] {
-    return [...this.sharedConfigurationGlobals.keys()];
+  /** Type names of the CONFIGURATION VAR_GLOBALs this unit defines, by upper-cased name. */
+  protected configurationGlobalTypes(): Map<string, string> {
+    return new Map(
+      [...this.sharedConfigurationGlobals].map(([name, gvar]) => [
+        name,
+        gvar.typeName,
+      ]),
+    );
   }
 
   /**
