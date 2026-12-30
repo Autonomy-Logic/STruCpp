@@ -150,6 +150,11 @@ export class TestCodeGenerator extends CodeGenerator {
     return this.generateExpression(expr);
   }
 
+  /** Generate a C++ expression and the declarations of the output temporaries it needs, to emit before it. */
+  emitExpressionWithTemps(expr: Expression): { code: string; temps: string[] } {
+    return this.generateCapturingTemps(expr);
+  }
+
   /**
    * Generate C++ for a declaration's initial value, which unlike a plain
    * expression may be a structure initializer — that form needs the target's

@@ -169,6 +169,8 @@ END_TEST
 
 The mock is scoped to the current test -- the real function is restored for the next test.
 
+A mocked function does not write its outputs: the variables bound to its `VAR_OUTPUT` parameters (`q => k`) and the arguments of its `VAR_IN_OUT` parameters keep the values they had before the call, as a mocked function block keeps its output values.
+
 ### Mock Verification
 
 | Statement | Description |

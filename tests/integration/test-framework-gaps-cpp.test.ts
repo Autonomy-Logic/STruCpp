@@ -27,6 +27,8 @@ import {
   TEST_RUNTIME_PATH,
 } from "./test-helpers.js";
 import type { StlibArchive } from "../../src/library/library-manifest.js";
+import { compileStlib } from "../../src/library/library-compiler.js";
+import { loadStlibFromString } from "../../src/library/library-loader.js";
 
 const LIBS_DIR = path.resolve(__dirname, "../../libs");
 
@@ -46,6 +48,8 @@ interface RunOptions {
   libraries?: boolean;
   /** Pass the resolved libraries to the runner generator, as the CLI does. */
   passLibraryArchives?: boolean;
+  /** Link these library archives, in addition to the bundled ones when `libraries` is set. */
+  archives?: StlibArchive[];
 }
 
 /** Builds the program and the test file into one runner and runs it. */
@@ -59,7 +63,14 @@ function runTests(
     headerFileName: "generated.hpp",
     fileName: "program.st",
     isTestBuild: true,
-    ...(options.libraries ? { libraries: bundledLibraries() } : {}),
+    ...(options.libraries || options.archives
+      ? {
+          libraries: [
+            ...(options.libraries ? bundledLibraries() : []),
+            ...(options.archives ?? []),
+          ],
+        }
+      : {}),
   });
   if (!program.success) return { stage: "program", errors: program.errors };
   const parsed = parseTestFile(testST, testFileName);
@@ -743,3 +754,301 @@ END_TEST
     );
   });
 });
+
+describe.skipIf(!hasGpp)(
+  "functions with VAR_OUTPUT parameters in a test build",
+  () => {
+    const program = `
+TYPE Mode : (RED, GREEN); END_TYPE
+TYPE Pt : STRUCT x : INT; y : INT; END_STRUCT; END_TYPE
+FUNCTION FOut : INT
+VAR_OUTPUT q : INT; END_VAR
+q := 7;
+FOut := 1;
+END_FUNCTION
+FUNCTION FInOut : INT
+VAR_INPUT a : INT; END_VAR
+VAR_OUTPUT q : INT; END_VAR
+q := a + 1;
+FInOut := 2;
+END_FUNCTION
+FUNCTION FMixed : INT
+VAR_OUTPUT o1 : INT; END_VAR
+VAR_INPUT a : INT; END_VAR
+VAR_IN_OUT io : INT; END_VAR
+VAR_OUTPUT o2 : BOOL; END_VAR
+VAR_INPUT b : INT; END_VAR
+o1 := a * 10 + b;
+io := io + a;
+o2 := io > 5;
+FMixed := a + b;
+END_FUNCTION
+FUNCTION FillTag : INT
+VAR_OUTPUT s : STRING[20]; END_VAR
+s := 'abcdefghij';
+FillTag := 1;
+END_FUNCTION
+FUNCTION SOut : STRING
+VAR_INPUT a : INT; END_VAR
+VAR_OUTPUT q : INT; END_VAR
+q := a;
+SOut := 'ret';
+END_FUNCTION
+FUNCTION EOut : Mode
+VAR_OUTPUT q : INT; END_VAR
+q := 3;
+EOut := Mode#GREEN;
+END_FUNCTION
+FUNCTION POut : Pt
+VAR_OUTPUT q : INT; END_VAR
+POut.x := 1;
+POut.y := 2;
+q := 4;
+END_FUNCTION
+PROGRAM main
+VAR
+  a : STRING; b : STRING[5]; c : STRING[20];
+  k : INT; k2 : INT; m1 : INT; io : INT := 1; ok : BOOL := TRUE; e : BOOL; n : INT;
+END_VAR
+n := FillTag(s => a);
+n := FillTag(s => b);
+n := FillTag(s => c);
+n := FInOut(a := 4, q => k);
+n := FMixed(a := 2, b := 3, io := io, o1 => m1, o2 => ok);
+n := FInOut(EN := TRUE, a := 1, q => k2, ENO => e);
+END_PROGRAM
+${CONFIG}`;
+
+    const tests = `
+TEST 'int output'
+  VAR k : INT; n : INT; END_VAR
+  n := FOut(q => k);
+  ASSERT_EQ(n, 1);
+  ASSERT_EQ(k, 7);
+  ASSERT_EQ(FOut(), 1);
+END_TEST
+TEST 'output and input'
+  VAR k : INT; n : INT; END_VAR
+  n := FInOut(a := 4, q => k);
+  ASSERT_EQ(n, 2);
+  ASSERT_EQ(k, 5);
+END_TEST
+TEST 'outputs, inputs and an in-out in mixed order'
+  VAR o1 : INT; o2 : BOOL; io : INT := 4; n : INT; END_VAR
+  n := FMixed(a := 2, b := 3, io := io, o1 => o1, o2 => o2);
+  ASSERT_EQ(n, 5);
+  ASSERT_EQ(o1, 23);
+  ASSERT_EQ(io, 6);
+  ASSERT_TRUE(o2);
+END_TEST
+TEST 'STRING[20] output into STRING, STRING[20] and STRING[5]'
+  VAR a : STRING; b : STRING[5]; c : STRING[20]; n : INT; END_VAR
+  n := FillTag(s => a);
+  n := FillTag(s => b);
+  n := FillTag(s => c);
+  ASSERT_EQ(a, 'abcdefghij');
+  ASSERT_EQ(b, 'abcde');
+  ASSERT_EQ(c, 'abcdefghij');
+END_TEST
+TEST 'outputs written inside the program under test'
+  VAR uut : main; END_VAR
+  uut();
+  ASSERT_EQ(uut.a, 'abcdefghij');
+  ASSERT_EQ(uut.b, 'abcde');
+  ASSERT_EQ(uut.c, 'abcdefghij');
+  ASSERT_EQ(uut.k, 5);
+  ASSERT_EQ(uut.m1, 23);
+  ASSERT_EQ(uut.io, 3);
+  ASSERT_FALSE(uut.ok);
+  ASSERT_EQ(uut.k2, 2);
+  ASSERT_TRUE(uut.e);
+END_TEST
+TEST 'STRING, enumerated and structure results'
+  VAR s : STRING; m : Mode; p : Pt; q1 : INT; q2 : INT; q3 : INT; END_VAR
+  s := SOut(a := 6, q => q1);
+  ASSERT_EQ(s, 'ret');
+  ASSERT_EQ(q1, 6);
+  m := EOut(q => q2);
+  ASSERT_TRUE(m = Mode#GREEN);
+  ASSERT_EQ(q2, 3);
+  p := POut(q => q3);
+  ASSERT_EQ(p.y, 2);
+  ASSERT_EQ(q3, 4);
+END_TEST
+`;
+
+    it("forwards every argument through the dispatch wrapper and runs", () => {
+      const { stdout, exitCode } = ran(
+        runTests(program, tests, "test_outputs.st"),
+      );
+      expect(stdout).toContain("6 tests, 6 passed, 0 failed");
+      expect(exitCode).toBe(0);
+    });
+
+    const mocks = `
+TEST 'a mocked function returns the mock value and leaves its outputs unchanged'
+  VAR k : INT := 11; o1 : INT := -1; o2 : BOOL; io : INT := 4; s5 : STRING[5] := 'xy'; s : STRING := 'z'; n : INT; END_VAR
+  MOCK_FUNCTION FInOut RETURNS 42;
+  n := FInOut(a := 4, q => k);
+  ASSERT_EQ(n, 42);
+  ASSERT_EQ(k, 11);
+  MOCK_FUNCTION FMixed RETURNS 9;
+  n := FMixed(a := 2, b := 3, io := io, o1 => o1, o2 => o2);
+  ASSERT_EQ(n, 9);
+  ASSERT_EQ(o1, -1);
+  ASSERT_EQ(io, 4);
+  ASSERT_FALSE(o2);
+  MOCK_FUNCTION FillTag RETURNS 5;
+  n := FillTag(s => s5);
+  ASSERT_EQ(n, 5);
+  ASSERT_EQ(s5, 'xy');
+  n := FillTag(s => s);
+  ASSERT_EQ(s, 'z');
+  MOCK_FUNCTION SOut RETURNS 'mocked';
+  s := SOut(a := 1, q => k);
+  ASSERT_EQ(s, 'mocked');
+  ASSERT_EQ(k, 11);
+END_TEST
+TEST 'a mocked function inside the program under test'
+  VAR uut : main; END_VAR
+  MOCK_FUNCTION FillTag RETURNS 0;
+  MOCK_FUNCTION FInOut RETURNS 0;
+  uut();
+  ASSERT_EQ(uut.a, '');
+  ASSERT_EQ(uut.b, '');
+  ASSERT_EQ(uut.k, 0);
+  ASSERT_EQ(uut.k2, 0);
+  ASSERT_EQ(uut.m1, 23);
+END_TEST
+TEST 'the real function is restored after a mock'
+  VAR k : INT; s5 : STRING[5]; n : INT; END_VAR
+  n := FInOut(a := 1, q => k);
+  ASSERT_EQ(n, 2);
+  ASSERT_EQ(k, 2);
+  n := FillTag(s => s5);
+  ASSERT_EQ(s5, 'abcde');
+END_TEST
+`;
+
+    it("mocks a function with outputs, leaving the outputs unchanged", () => {
+      const { stdout, exitCode } = ran(
+        runTests(program, mocks, "test_output_mocks.st"),
+      );
+      expect(stdout).toContain("3 tests, 3 passed, 0 failed");
+      expect(exitCode).toBe(0);
+    });
+
+    it("forwards the outputs in the generated wrapper in signature order", () => {
+      const result = compile(program, {
+        headerFileName: "generated.hpp",
+        fileName: "program.st",
+        isTestBuild: true,
+      });
+      expect(result.errors).toEqual([]);
+      expect(result.cppCode).toContain("return FOUT_dispatch(Q);");
+      expect(result.cppCode).toContain(
+        "return FMIXED_dispatch(O1, A, IO, O2, B);",
+      );
+    });
+  },
+);
+
+describe.skipIf(!hasGpp)(
+  "a library function with a VAR_OUTPUT in a test build",
+  () => {
+    const lib = compileStlib(
+      [
+        {
+          fileName: "outs.st",
+          source: `FUNCTION LOut : INT
+VAR_INPUT a : INT; END_VAR
+VAR_OUTPUT q : INT; s : STRING[20]; END_VAR
+q := a * 3;
+s := 'abcdefghij';
+LOut := a;
+END_FUNCTION`,
+        },
+      ],
+      { name: "outlib", version: "1.0.0", namespace: "outlib" },
+    );
+    const program = `
+PROGRAM main
+VAR k : INT; t : STRING[5]; n : INT; END_VAR
+n := LOut(a := 2, q => k, s => t);
+END_PROGRAM
+${CONFIG}`;
+    const tests = `
+TEST 'library function outputs from a test'
+  VAR k : INT; s : STRING; s5 : STRING[5]; n : INT; END_VAR
+  n := LOut(a := 3, q => k, s => s);
+  ASSERT_EQ(n, 3);
+  ASSERT_EQ(k, 9);
+  ASSERT_EQ(s, 'abcdefghij');
+  n := LOut(a := 1, q => k, s => s5);
+  ASSERT_EQ(s5, 'abcde');
+END_TEST
+TEST 'library function outputs inside the program under test'
+  VAR uut : main; END_VAR
+  uut();
+  ASSERT_EQ(uut.k, 6);
+  ASSERT_EQ(uut.t, 'abcde');
+END_TEST
+`;
+
+    it("builds and runs", () => {
+      expect(lib.errors).toEqual([]);
+      const archive = loadStlibFromString(
+        JSON.stringify(lib.archive),
+        "outlib",
+      );
+      const { stdout, exitCode } = ran(
+        runTests(program, tests, "test_library_outputs.st", {
+          archives: [archive],
+          passLibraryArchives: true,
+        }),
+      );
+      expect(stdout).toContain("2 tests, 2 passed, 0 failed");
+      expect(exitCode).toBe(0);
+    });
+  },
+);
+
+describe.skipIf(!hasGpp)(
+  "a mocked function block with outputs and an in-out",
+  () => {
+    const program = `
+FUNCTION_BLOCK Acc
+VAR_INPUT step : INT; END_VAR
+VAR_IN_OUT total : INT; END_VAR
+VAR_OUTPUT last : INT; label : STRING[5]; END_VAR
+total := total + step;
+last := step;
+label := 'run';
+END_FUNCTION_BLOCK
+PROGRAM main
+END_PROGRAM
+${CONFIG}`;
+    const tests = `
+TEST 'a mocked block keeps its outputs and leaves the in-out unchanged'
+  VAR acc : Acc; t : INT := 1; END_VAR
+  acc(step := 2, total := t);
+  ASSERT_EQ(t, 3);
+  ASSERT_EQ(acc.last, 2);
+  MOCK acc;
+  acc(step := 5, total := t);
+  ASSERT_EQ(t, 3);
+  ASSERT_EQ(acc.last, 2);
+  ASSERT_EQ(acc.label, 'run');
+  MOCK_VERIFY_CALL_COUNT(acc, 1);
+END_TEST
+`;
+
+    it("builds and runs", () => {
+      const { stdout, exitCode } = ran(
+        runTests(program, tests, "test_fb_mock_outputs.st"),
+      );
+      expect(stdout).toContain("1 test, 1 passed, 0 failed");
+      expect(exitCode).toBe(0);
+    });
+  },
+);

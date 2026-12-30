@@ -768,6 +768,13 @@ class TestFunctionGenerator {
   // Assert generation
   // ===========================================================================
 
+  /** C++ of an assertion argument; declares the output temporaries it needs in `lines` first. */
+  private assertArgument(lines: string[], expr: Expression): string {
+    const { code, temps } = this.testCodegen.emitExpressionWithTemps(expr);
+    for (const temp of temps) lines.push(`${this.indent}${temp}`);
+    return code;
+  }
+
   private generateAssertCall(lines: string[], assert: AssertCall): void {
     const line = assert.sourceSpan.startLine;
     const msgArg = assert.message ? `, "${escapeString(assert.message)}"` : "";
@@ -780,8 +787,8 @@ class TestFunctionGenerator {
             `${assert.assertType} requires 2 arguments at ${this.fileName}:${line}`,
           );
         }
-        const actualExpr = this.testCodegen.emitExpression(assert.args[0]!);
-        const expectedExpr = this.testCodegen.emitExpression(assert.args[1]!);
+        const actualExpr = this.assertArgument(lines, assert.args[0]!);
+        const expectedExpr = this.assertArgument(lines, assert.args[1]!);
         const actualStr = this.expressionToString(assert.args[0]!);
         const expectedStr = this.expressionToString(assert.args[1]!);
         const method =
@@ -797,7 +804,7 @@ class TestFunctionGenerator {
             `ASSERT_TRUE requires 1 argument at ${this.fileName}:${line}`,
           );
         }
-        const condExpr = this.testCodegen.emitExpression(assert.args[0]!);
+        const condExpr = this.assertArgument(lines, assert.args[0]!);
         const condStr = this.expressionToString(assert.args[0]!);
         lines.push(
           `${this.indent}if (!ctx.assert_true(static_cast<bool>(${condExpr}), "${escapeString(condStr)}", ${line}${msgArg})) return false;`,
@@ -810,7 +817,7 @@ class TestFunctionGenerator {
             `ASSERT_FALSE requires 1 argument at ${this.fileName}:${line}`,
           );
         }
-        const condExpr = this.testCodegen.emitExpression(assert.args[0]!);
+        const condExpr = this.assertArgument(lines, assert.args[0]!);
         const condStr = this.expressionToString(assert.args[0]!);
         lines.push(
           `${this.indent}if (!ctx.assert_false(static_cast<bool>(${condExpr}), "${escapeString(condStr)}", ${line}${msgArg})) return false;`,
@@ -826,8 +833,8 @@ class TestFunctionGenerator {
             `${assert.assertType} requires 2 arguments at ${this.fileName}:${line}`,
           );
         }
-        const actualExpr = this.testCodegen.emitExpression(assert.args[0]!);
-        const thresholdExpr = this.testCodegen.emitExpression(assert.args[1]!);
+        const actualExpr = this.assertArgument(lines, assert.args[0]!);
+        const thresholdExpr = this.assertArgument(lines, assert.args[1]!);
         const actualStr = this.expressionToString(assert.args[0]!);
         const thresholdStr = this.expressionToString(assert.args[1]!);
         const methodMap: Record<string, string> = {
@@ -848,9 +855,9 @@ class TestFunctionGenerator {
             `ASSERT_NEAR requires 3 arguments at ${this.fileName}:${line}`,
           );
         }
-        const actualExpr = this.testCodegen.emitExpression(assert.args[0]!);
-        const expectedExpr = this.testCodegen.emitExpression(assert.args[1]!);
-        const toleranceExpr = this.testCodegen.emitExpression(assert.args[2]!);
+        const actualExpr = this.assertArgument(lines, assert.args[0]!);
+        const expectedExpr = this.assertArgument(lines, assert.args[1]!);
+        const toleranceExpr = this.assertArgument(lines, assert.args[2]!);
         const actualStr = this.expressionToString(assert.args[0]!);
         const expectedStr = this.expressionToString(assert.args[1]!);
         const toleranceStr = this.expressionToString(assert.args[2]!);

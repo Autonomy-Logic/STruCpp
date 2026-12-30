@@ -2208,7 +2208,7 @@ export class CodeGenerator {
   }
 
   /**
-   * Generate function parameter list including VAR_INPUT and VAR_IN_OUT.
+   * Generate function parameter list: VAR_INPUT, VAR_IN_OUT and VAR_OUTPUT in declaration order.
    * VAR_IN_OUT and VAR_OUTPUT parameters are passed by reference, STRING/WSTRING with their declared length.
    * VLA types use ArrayView instead of IECVar reference.
    */
@@ -2812,14 +2812,19 @@ export class CodeGenerator {
   }
 
   /**
-   * Generate function parameter name list (just names, no types).
+   * Parameter names of a function, in the order of `generateFunctionParams`: VAR_INPUT, VAR_IN_OUT and VAR_OUTPUT in
+   * declaration order.
    */
   private generateFunctionParamNames(
     func: CompilationUnit["functions"][0],
   ): string[] {
     const names: string[] = [];
     for (const block of func.varBlocks) {
-      if (block.blockType === "VAR_INPUT" || block.blockType === "VAR_IN_OUT") {
+      if (
+        block.blockType === "VAR_INPUT" ||
+        block.blockType === "VAR_IN_OUT" ||
+        block.blockType === "VAR_OUTPUT"
+      ) {
         for (const decl of block.declarations) {
           for (const name of decl.names) {
             names.push(name);
@@ -6113,7 +6118,7 @@ export class CodeGenerator {
    * Generates an expression whose output temporaries must be declared somewhere other than just before the current
    * statement (an ELSIF or UNTIL condition): returns the expression and the declarations it needs.
    */
-  private generateCapturingTemps(expr: Expression): {
+  protected generateCapturingTemps(expr: Expression): {
     code: string;
     temps: string[];
   } {
