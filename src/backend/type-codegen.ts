@@ -246,7 +246,6 @@ export class TypeCodeGenerator {
     this.emit("");
 
     for (const type of types) {
-      // Defined by the runtime headers.
       if (type.builtin === true) continue;
       if (this.options.emitChunkMarkers) {
         this.emit(`//@chunk:begin:type:${type.name}`);

@@ -322,8 +322,6 @@ async function rebuildLibraryFromCodesys({ libDirName, stlibPath, dependencies }
     },
   };
 
-  // library.json `renames`: POUs whose names another bundled library declares
-  // too (see the error compile() gives for such a duplicate).
   const sources = applyLibraryRenames(importResult.sources, config.renames ?? {});
 
   return compileAndWrite({

@@ -136,10 +136,10 @@ import {
 // Located Variable Support
 // =============================================================================
 
-/** `__VLA_<rank>D_<ElementType>`, the AST builder's name for an `ARRAY [*]`. */
 /** Defined by POU units before the header: shared globals are declared extern there. */
 const EXTERN_GLOBALS_MACRO = "STRUCPP_EXTERN_GLOBALS";
 
+/** `__VLA_<rank>D_<ElementType>`, the AST builder's name for an `ARRAY [*]`. */
 const VLA_TYPE_NAME = /^__VLA_(\d+)D_(.+)$/;
 
 /** The parts of a type reference that decide its C++ type. */
@@ -2209,7 +2209,7 @@ export class CodeGenerator {
 
   /**
    * Generate function parameter list including VAR_INPUT and VAR_IN_OUT.
-   * VAR_IN_OUT parameters are passed by reference.
+   * VAR_IN_OUT and VAR_OUTPUT parameters are passed by reference, STRING/WSTRING with their declared length.
    * VLA types use ArrayView instead of IECVar reference.
    */
   protected generateFunctionParams(
@@ -2230,7 +2230,6 @@ export class CodeGenerator {
             if (decl.type.name.startsWith("__VLA_")) {
               params.push(`${this.mapTypeRefToCpp(decl.type)} ${name}`);
             } else {
-              // Declared STRING/WSTRING length kept: the & binds only to it.
               params.push(
                 `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type, true))}& ${name}`,
               );
@@ -2240,7 +2239,6 @@ export class CodeGenerator {
       } else if (block.blockType === "VAR_OUTPUT") {
         for (const decl of block.declarations) {
           for (const name of decl.names) {
-            // Same as VAR_IN_OUT: declared string length kept for the &.
             params.push(
               `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type, true))}& ${name}`,
             );
@@ -2399,7 +2397,7 @@ export class CodeGenerator {
 
   /**
    * Generate parameter list string for a method declaration.
-   * VAR_INPUT, VAR_OUTPUT (by ref), VAR_IN_OUT (by ref) become C++ params.
+   * VAR_INPUT, VAR_OUTPUT (by ref), VAR_IN_OUT (by ref) become C++ params; STRING/WSTRING keep their declared length.
    */
   private generateMethodParamList(method: MethodDeclaration): string {
     return this.generateMethodParams(method).join(", ");
@@ -2425,7 +2423,6 @@ export class CodeGenerator {
       } else if (block.blockType === "VAR_IN_OUT") {
         for (const decl of block.declarations) {
           for (const name of decl.names) {
-            // Declared STRING/WSTRING length kept: the & binds only to it.
             params.push(
               `${this.mapTypeRefToCpp(this.toParamTypeRef(decl.type, true))}& ${name}`,
             );
@@ -2911,8 +2908,6 @@ export class CodeGenerator {
     // `g->with_lock(f)`. The lock is a no-op in the non-threaded build. Same
     // member shape and body code in both builds.
     if (prog.varExternal.length > 0) {
-      // externalCppType: the same C++ type as the canonical global and the
-      // constructor params (must agree).
       const extTypes = prog.varExternal.map((ext) => this.externalCppType(ext));
       this.emitHeader("    // External variables (pointers to shared globals)");
       for (let i = 0; i < prog.varExternal.length; i++) {
@@ -3244,7 +3239,6 @@ export class CodeGenerator {
     this.emitHeader(
       "// Shared VAR_GLOBAL storage: one file-scope GlobalVar<V> (value + mutex) per global.",
     );
-    // POU units: extern declarations; other units: inline definitions. Chunked output: definitions only.
     const declarationsOnly = this.options.emitChunkMarkers !== true;
     const definitions: string[] = [];
     if (declarationsOnly) this.emitHeader(`#ifdef ${EXTERN_GLOBALS_MACRO}`);
@@ -3412,7 +3406,6 @@ export class CodeGenerator {
         taskIndex++;
       }
 
-      // Initialize resource; with no task there is no tasks_storage to point into.
       const taskCount = resource.tasks.length;
       const tasks =
         taskCount > 0 ? `&tasks_storage[${resourceTaskStart}]` : "nullptr";
