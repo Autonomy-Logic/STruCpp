@@ -68,6 +68,11 @@ import {
   type EnumMemberEntry,
 } from "./type-utils.js";
 import {
+  externalTypeMismatch,
+  declaredTypeOf,
+  typeDeclarationMap,
+} from "./declared-type.js";
+import {
   bareVariableNames,
   isEnArgument,
   isEnoArgument,
@@ -3685,6 +3690,49 @@ export class SemanticAnalyzer {
    * Validates type references in var blocks and undeclared variable usage
    * in SETUP, TEARDOWN, and TEST bodies.
    */
+  /** Report a test's VAR_EXTERNAL whose declared type is not the type of the program's global of that name. */
+  private validateTestExternals(
+    varBlocks: readonly VarBlock[],
+    label: string,
+    ast: CompilationUnit | undefined,
+  ): void {
+    if (ast === undefined) return;
+    const globals = new Map<string, TypeReference>();
+    for (const block of [
+      ...ast.configurations.flatMap((c) => c.varBlocks),
+      ...ast.globalVarBlocks,
+    ]) {
+      if (block.blockType !== "VAR_GLOBAL") continue;
+      for (const decl of block.declarations)
+        for (const name of decl.names)
+          globals.set(name.toUpperCase(), decl.type);
+    }
+    const types = typeDeclarationMap(ast.types);
+    for (const block of varBlocks) {
+      if (block.blockType !== "VAR_EXTERNAL") continue;
+      for (const decl of block.declarations) {
+        for (const name of decl.names) {
+          const global = globals.get(name.toUpperCase());
+          if (global === undefined) continue;
+          const message = externalTypeMismatch(
+            name,
+            label,
+            declaredTypeOf(decl.type),
+            declaredTypeOf(global),
+            types,
+          );
+          if (message !== undefined)
+            this.addError(
+              message,
+              decl.sourceSpan.startLine,
+              decl.sourceSpan.startCol,
+              decl.sourceSpan.file,
+            );
+        }
+      }
+    }
+  }
+
   analyzeTestFile(
     testFile: TestFile,
     sourceSymbolTables: SymbolTables,
@@ -3714,9 +3762,19 @@ export class SemanticAnalyzer {
     // Validate type references in SETUP and TEST var blocks
     if (testFile.setup) {
       this.validateTestVarBlocks(testFile.setup.varBlocks, "SETUP");
+      this.validateTestExternals(
+        testFile.setup.varBlocks,
+        "SETUP",
+        context?.ast,
+      );
     }
     for (const tc of testFile.testCases) {
       this.validateTestVarBlocks(tc.varBlocks, `TEST '${tc.name}'`);
+      this.validateTestExternals(
+        tc.varBlocks,
+        `TEST '${tc.name}'`,
+        context?.ast,
+      );
     }
 
     // Build SETUP scope (parented to the test file's own types)

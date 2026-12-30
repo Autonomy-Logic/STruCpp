@@ -61,7 +61,7 @@ STruC++ implements the Structured Text (ST) language from IEC 61131-3. This docu
 | VAR_INPUT | Supported | Input parameters |
 | VAR_OUTPUT | Supported | Output parameters |
 | VAR_IN_OUT | Supported | Pass-by-reference parameters |
-| VAR_EXTERNAL | Supported | References either a CONFIGURATION or a file-level VAR_GLOBAL |
+| VAR_EXTERNAL | Supported | References either a CONFIGURATION or a file-level VAR_GLOBAL, and must be declared with that global's type: STRING lengths (STRING is STRING[254]), array bounds and element types, references and named types all count; an alias, a named array with literal bounds and an elementary synonym (TOD for TIME_OF_DAY) count as what they name. A difference is a compile error naming both types |
 | VAR_GLOBAL | Supported | Global variables (CONFIGURATION-scoped or file-level). Both kinds are shared between tasks the same way: each access, including a call on a function block instance, is atomic under the global's own lock |
 | CONSTANT | Supported | Compile-time constants |
 | RETAIN | Supported | Allowed on `VAR`, `VAR_INPUT`, `VAR_OUTPUT` and `VAR_GLOBAL`, per IEC 61131-3. Rejected on `VAR_IN_OUT` / `VAR_TEMP` / `VAR_EXTERNAL`, and inside a `FUNCTION` or `METHOD` (no instance, nothing to retain). `VAR_TEMP` starts at its initial value on every call |
