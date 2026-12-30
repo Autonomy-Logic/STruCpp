@@ -6047,13 +6047,28 @@ export class CodeGenerator {
     return params.map((param, i) => {
       const arg = slots[i];
       const generated = arg !== undefined ? supplied.get(arg) : undefined;
-      if (generated !== undefined) return generated;
       const decl = param.declaration;
+      if (generated !== undefined) {
+        return param.direction === "input"
+          ? generated
+          : this.stringParamArgument(decl.type, generated);
+      }
       if (param.direction !== "input") return this.emitOutputTempVar(decl.type);
       return decl.initialValue === undefined
         ? this.getTypeDefaultValue(decl.type.name)
         : this.generateCalleeDefault(decl.initialValue, decl.type, constants);
     });
+  }
+
+  /**
+   * C++ of a VAR_IN_OUT or VAR_OUTPUT argument: for a STRING or WSTRING parameter, wrapped so that a variable of any
+   * length binds to the parameter's declared length (`iec_string_arg`, a copy written back after the call).
+   */
+  private stringParamArgument(type: TypeReference, generated: string): string {
+    const cppType = this.mapTypeRefToCpp(this.toParamTypeRef(type, true));
+    return /^(IECW?StringVar<[^<>]+>|IEC_W?STRING)$/.test(cppType)
+      ? `iec_string_arg<${cppType}>(${generated})`
+      : generated;
   }
 
   /** C++ of a parameter's declared default, evaluated with the callee's constants in scope. */

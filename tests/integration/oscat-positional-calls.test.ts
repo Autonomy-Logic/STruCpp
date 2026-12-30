@@ -49,7 +49,7 @@ describe("positional calls to OSCAT functions", () => {
     const result = compileProgram();
     expect(result.errors).toEqual([]);
     expect(result.cppCode).toContain(
-      'OK = LIST_ADD(static_cast<IEC_BYTE>(44), "c", S);',
+      'OK = LIST_ADD(static_cast<IEC_BYTE>(44), "c", iec_string_arg<IECStringVar<LIST_LENGTH>>(S));',
     );
     expect(result.cppCode).toContain("D = BIT_LOAD_DW(D, true, 3);");
   });

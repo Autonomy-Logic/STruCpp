@@ -290,6 +290,9 @@ function serializeParameters(
             : {}),
           type: decl.type.name,
           direction,
+          ...(decl.type.maxLength !== undefined
+            ? { maxLength: decl.type.maxLength }
+            : {}),
           ...(initialValue !== undefined ? { initialValue } : {}),
           ...attributesOf(decl),
         };

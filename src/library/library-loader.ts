@@ -275,6 +275,7 @@ function parameterVar(
   return {
     name: p.name,
     type: p.type,
+    ...(p.maxLength !== undefined ? { maxLength: p.maxLength } : {}),
     ...(p.attributes !== undefined ? { attributes: p.attributes } : {}),
     ...(p.initialValue !== undefined ? { initialValue: p.initialValue } : {}),
   };
