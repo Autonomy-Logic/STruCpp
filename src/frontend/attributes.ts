@@ -64,6 +64,7 @@ function attributables(ast: CompilationUnit): Attributable[] {
     }
     out.push(...fb.properties);
   }
+  out.push(...(ast.sfcBlocks ?? []));
   for (const iface of ast.interfaces) {
     out.push(iface, ...iface.methods, ...iface.properties);
     for (const method of iface.methods) addBlocks(method.varBlocks, out);

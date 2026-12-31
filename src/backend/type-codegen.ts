@@ -238,7 +238,7 @@ export class TypeCodeGenerator {
         })),
     );
 
-    if (types.length === 0) {
+    if (types.every((t) => t.builtin === true)) {
       return "";
     }
 
@@ -246,6 +246,7 @@ export class TypeCodeGenerator {
     this.emit("");
 
     for (const type of types) {
+      if (type.builtin === true) continue;
       if (this.options.emitChunkMarkers) {
         this.emit(`//@chunk:begin:type:${type.name}`);
       }

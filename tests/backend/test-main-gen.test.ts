@@ -527,8 +527,8 @@ describe("Test Main Generator", () => {
           {
             kind: "TypeDeclaration" as const,
             name: "MyStruct",
-            baseType: {
-              kind: "StructType" as const,
+            definition: {
+              kind: "StructDefinition" as const,
               fields: [],
               sourceSpan: span,
             },
@@ -536,6 +536,7 @@ describe("Test Main Generator", () => {
           },
         ],
         configurations: [],
+        globalVarBlocks: [],
         sourceSpan: span,
       };
 
@@ -663,6 +664,7 @@ describe("Test Main Generator", () => {
           },
         ],
         configurations: [],
+        globalVarBlocks: [],
         sourceSpan: span,
       };
 
@@ -750,6 +752,7 @@ describe("Test Main Generator", () => {
         interfaces: [],
         types: [],
         configurations: [],
+        globalVarBlocks: [],
         sourceSpan: span,
       };
 
@@ -926,5 +929,122 @@ describe("declaration initializers in a TEST var block", () => {
       `TEST 'local'\n  VAR k : INT := 5; END_VAR\n  ASSERT_TRUE(TRUE);\nEND_TEST\n`,
     );
     expect(code).toContain("IEC_INT K = 5;");
+  });
+});
+
+describe("ASSERT_* and RETURN nested in control statements", () => {
+  function generateFor(testSource: string): string {
+    const compiled = compile(
+      `FUNCTION Gain : INT\nVAR_INPUT x : INT; END_VAR\nGain := x * 2;\nEND_FUNCTION\n`,
+    );
+    expect(compiled.errors.map((e) => e.message)).toEqual([]);
+    const parsed = parseTestFile(testSource, "t.st");
+    expect(parsed.errors).toEqual([]);
+    const { pous } = buildPOUInfoFromAST(compiled.ast!);
+    return generateTestMain([parsed.testFile!], {
+      headerFileName: "generated.hpp",
+      pous,
+      ast: compiled.ast!,
+      isTestBuild: true,
+    });
+  }
+
+  it.each([
+    ["IF", "IF TRUE THEN\n    ASSERT_EQ(Gain(21), 43);\n  END_IF;", 3],
+    ["CASE", "CASE 1 OF\n 1: ASSERT_EQ(Gain(21), 43);\n  END_CASE;", 3],
+    [
+      "FOR",
+      "VAR i : INT; END_VAR\n  FOR i := 1 TO 2 DO\n    ASSERT_EQ(Gain(21), 43);\n  END_FOR;",
+      4,
+    ],
+    ["WHILE", "WHILE TRUE DO\n    ASSERT_EQ(Gain(21), 43);\n  END_WHILE;", 3],
+    [
+      "REPEAT",
+      "REPEAT\n    ASSERT_EQ(Gain(21), 43);\n  UNTIL TRUE END_REPEAT;",
+      3,
+    ],
+  ])(
+    "emits the check inside %s with the assertion's own line",
+    (_kind, body, line) => {
+      const code = generateFor(`TEST 't'\n  ${body}\nEND_TEST\n`);
+      expect(code).toContain(
+        `if (!ctx.assert_eq(GAIN(21), 43, "GAIN(...)", "43", ${line})) return false;`,
+      );
+    },
+  );
+
+  it("emits the check two levels deep and a nested RETURN as a pass", () => {
+    const code = generateFor(
+      "TEST 't'\n  VAR i : INT; END_VAR\n  FOR i := 1 TO 2 DO\n    IF i = 2 THEN\n      ASSERT_TRUE(FALSE);\n      RETURN;\n    END_IF;\n  END_FOR;\nEND_TEST\n",
+    );
+    expect(code).toContain(
+      'if (!ctx.assert_true(static_cast<bool>(false), "FALSE", 5)) return false;',
+    );
+    expect(code).toContain("return true;\n");
+    expect(code).not.toMatch(/return;/);
+  });
+});
+
+describe("a CONFIGURATION global function block instance called in a TEST", () => {
+  function generateFor(testSource: string): string {
+    const compiled = compile(
+      `FUNCTION_BLOCK Counter
+VAR_INPUT step : INT; END_VAR
+VAR_OUTPUT total : INT; END_VAR
+total := total + step;
+END_FUNCTION_BLOCK
+PROGRAM main
+END_PROGRAM
+CONFIGURATION Config0
+  VAR_GLOBAL gc : Counter; gcs : ARRAY[1..2] OF Counter; END_VAR
+  RESOURCE Res0 ON PLC
+    TASK task0(INTERVAL := T#20ms, PRIORITY := 1);
+    PROGRAM inst0 WITH task0 : main;
+  END_RESOURCE
+END_CONFIGURATION
+`,
+      { isTestBuild: true },
+    );
+    expect(compiled.errors.map((e) => e.message)).toEqual([]);
+    const parsed = parseTestFile(testSource, "t.st");
+    expect(parsed.errors).toEqual([]);
+    const { ast } = compiled;
+    const { testFile } = parsed;
+    if (ast === undefined || testFile === undefined) {
+      throw new Error("compile or test parse produced no result");
+    }
+    const { pous } = buildPOUInfoFromAST(ast);
+    return generateTestMain([testFile], {
+      headerFileName: "generated.hpp",
+      pous,
+      ast,
+      isTestBuild: true,
+    });
+  }
+
+  it("invokes the instance under the global's lock, named and positional", () => {
+    const code = generateFor(
+      "TEST 't'\n  gc(step := 2);\n  gc(3);\nEND_TEST\n",
+    );
+    expect(code).toContain("(&strucpp::GC)->with_lock([&](auto* __glk) {");
+    expect(code).toContain("auto& __gfb = (*__glk);");
+    expect(code).toContain("__gfb.STEP = __gfb_0;");
+    expect(code).toContain("__gfb.STEP = __gfb_1;");
+    expect(code).not.toMatch(/\bGC\(/);
+  });
+
+  it("invokes an element of a global array of instances", () => {
+    const code = generateFor("TEST 't'\n  gcs[2](step := 4);\nEND_TEST\n");
+    expect(code).toContain("(&strucpp::GCS)->with_lock([&](auto* __glk) {");
+    expect(code).toContain("auto& __gfb = (*__glk).at(2);");
+    expect(code).not.toMatch(/\bGCS\(/);
+  });
+
+  it("lets a test variable of the same name hide the global", () => {
+    const code = generateFor(
+      "TEST 't'\n  VAR gc : Counter; END_VAR\n  gc(step := 2);\nEND_TEST\n",
+    );
+    expect(code).not.toContain("(&strucpp::GC)");
+    expect(code).toContain("GC.STEP = 2;");
   });
 });

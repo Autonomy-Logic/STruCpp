@@ -106,6 +106,11 @@ inline IEC_TOD TOD_OF_DT(IEC_DT dt) noexcept {
     return IEC_TOD(static_cast<TOD_t>(tod_ns));
 }
 
+// A DATE as the DT of its midnight.
+inline IEC_DT DT_OF_DATE(IEC_DATE date) noexcept {
+    return IEC_DT(static_cast<DT_t>(iec_unwrap(date) * DT_NS_PER_DAY));
+}
+
 inline int64_t DT_TO_NS(IEC_DT dt) noexcept {
     return iec_unwrap(dt);
 }

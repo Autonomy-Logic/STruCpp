@@ -112,6 +112,12 @@ const ELEMENTARY_TYPE_NAMES = new Set([
   "DT",
 ]);
 
+/** Long type names whose runtime conversion is spelled with the short name. */
+const CONVERSION_TARGET_ALIASES: Readonly<Record<string, string>> = {
+  TIME_OF_DAY: "TOD",
+  DATE_AND_TIME: "DT",
+};
+
 // =============================================================================
 // Registry Class
 // =============================================================================
@@ -166,7 +172,7 @@ export class StdFunctionRegistry {
     return {
       fromType,
       toType,
-      cppName: `TO_${toType}`,
+      cppName: `TO_${CONVERSION_TARGET_ALIASES[toType] ?? toType}`,
     };
   }
 

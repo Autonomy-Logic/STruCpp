@@ -67,6 +67,14 @@ export class STParser extends CstParser {
             GATE: () => this.LA(1).tokenType === tokens.TYPE,
           },
           {
+            ALT: () => this.SUBRULE(this.actionBlockDeclaration),
+            GATE: () => this.isSfcBlockAhead("ACTION"),
+          },
+          {
+            ALT: () => this.SUBRULE(this.transitionBlockDeclaration),
+            GATE: () => this.isSfcBlockAhead("TRANSITION"),
+          },
+          {
             ALT: () => this.SUBRULE(this.configurationDeclaration),
             GATE: () => this.LA(1).tokenType === tokens.CONFIGURATION,
           },
@@ -92,13 +100,64 @@ export class STParser extends CstParser {
     this.CONSUME(tokens.PROGRAM);
     this.CONSUME(tokens.Identifier);
     this.MANY(() => {
-      this.SUBRULE(this.varBlock);
+      this.OR({
+        DEF: [
+          {
+            ALT: () => this.SUBRULE(this.varBlock),
+            GATE: () => this.isVarBlockAhead(),
+          },
+          {
+            ALT: () => this.SUBRULE(this.actionBlockDeclaration),
+            GATE: () => this.isSfcBlockAhead("ACTION"),
+          },
+          {
+            ALT: () => this.SUBRULE(this.transitionBlockDeclaration),
+            GATE: () => this.isSfcBlockAhead("TRANSITION"),
+          },
+        ],
+        IGNORE_AMBIGUITIES: true,
+      });
     });
     this.OPTION(() => {
       this.SUBRULE(this.statementList);
     });
     this.CONSUME(tokens.END_PROGRAM);
   });
+
+  /** SFC action block: `ACTION name [:] statements END_ACTION`, inside a POU or top level with `sfc_parent`. */
+  public actionBlockDeclaration = this.RULE("actionBlockDeclaration", () => {
+    this.CONSUME(tokens.Identifier, { LABEL: "blockKeyword" });
+    this.SUBRULE(this.identifierOrKeyword);
+    this.OPTION(() => {
+      this.CONSUME(tokens.Colon);
+    });
+    this.MANY(() => {
+      this.SUBRULE(this.varBlock);
+    });
+    this.OPTION2(() => {
+      this.SUBRULE(this.statementList);
+    });
+    this.CONSUME(tokens.END_ACTION);
+  });
+
+  /** SFC transition block: `TRANSITION name [:] statements END_TRANSITION`; name = BOOL result. */
+  public transitionBlockDeclaration = this.RULE(
+    "transitionBlockDeclaration",
+    () => {
+      this.CONSUME(tokens.Identifier, { LABEL: "blockKeyword" });
+      this.SUBRULE(this.identifierOrKeyword);
+      this.OPTION(() => {
+        this.CONSUME(tokens.Colon);
+      });
+      this.MANY(() => {
+        this.SUBRULE(this.varBlock);
+      });
+      this.OPTION2(() => {
+        this.SUBRULE(this.statementList);
+      });
+      this.CONSUME(tokens.END_TRANSITION);
+    },
+  );
 
   /**
    * FUNCTION declaration
@@ -161,6 +220,14 @@ export class STParser extends CstParser {
             {
               ALT: () => this.SUBRULE(this.propertyDeclaration),
               GATE: () => this.LA(1).tokenType === tokens.PROPERTY,
+            },
+            {
+              ALT: () => this.SUBRULE(this.actionBlockDeclaration),
+              GATE: () => this.isSfcBlockAhead("ACTION"),
+            },
+            {
+              ALT: () => this.SUBRULE(this.transitionBlockDeclaration),
+              GATE: () => this.isSfcBlockAhead("TRANSITION"),
             },
           ],
           IGNORE_AMBIGUITIES: true,
@@ -1131,6 +1198,16 @@ export class STParser extends CstParser {
       t === tokens.VAR_EXTERNAL ||
       t === tokens.VAR_GLOBAL ||
       t === tokens.VAR_TEMP
+    );
+  }
+
+  /** At `ACTION name` / `TRANSITION name`: an identifier with that text, then a name. Elsewhere it is a name. */
+  private isSfcBlockAhead(keyword: "ACTION" | "TRANSITION"): boolean {
+    const first = this.LA(1);
+    return (
+      first.tokenType === tokens.Identifier &&
+      first.image.toUpperCase() === keyword &&
+      this.isIdentifierOrKeywordToken(this.LA(2).tokenType)
     );
   }
 

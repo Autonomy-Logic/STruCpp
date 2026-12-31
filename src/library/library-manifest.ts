@@ -36,6 +36,8 @@ export interface LibraryFunctionEntry {
     name: string;
     type: string;
     direction: "input" | "output" | "inout";
+    /** Length of a STRING[n] / WSTRING[n] parameter (a number, or the name of a constant). */
+    maxLength?: number | string;
     /** Initial (default) value of the parameter, as an ST expression string
      *  (e.g. "255", "10.0", "T#100ms"). Present only for inputs declared with
      *  an initial value. Semantics: an input WITH an `initialValue` is

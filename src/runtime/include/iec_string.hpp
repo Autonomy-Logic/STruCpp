@@ -47,6 +47,7 @@
 #include "iec_types.hpp"
 #include "iec_var.hpp"
 #include "iec_traits.hpp"
+#include "iec_string_ref.hpp"
 
 namespace strucpp {
 
@@ -428,6 +429,17 @@ public:
         value_ = str;
     }
 
+    // Cross-size set (truncation on overflow), as the cross-size assignments above: GlobalVar::write uses set().
+    template<size_t OtherLen, std::enable_if_t<OtherLen != MaxLen, int> = 0>
+    void set(const IECStringVar<OtherLen>& other) noexcept {
+        value_ = IECString<MaxLen>(other.get().c_str());
+    }
+
+    template<size_t OtherLen, std::enable_if_t<OtherLen != MaxLen, int> = 0>
+    void set(const IECString<OtherLen>& other) noexcept {
+        value_ = IECString<MaxLen>(other.c_str());
+    }
+
     value_type get_underlying() const noexcept {
         return value_;
     }
@@ -503,6 +515,20 @@ private:
 };
 
 using STRING_VAR = IECStringVar<254>;
+
+/** Length-erased reference to a STRING variable of any capacity, read through an `IECString<K>` window. */
+template<size_t K>
+using IECStringRef = IECBasicStringRef<CHAR_t, IECString, IECStringVar, K>;
+
+/** C++ type of a STRING[N] VAR_IN_OUT or VAR_OUTPUT parameter: the same type for every N up to 254. */
+template<size_t N>
+using IECStringParam = IECStringRef<(N > 254 ? N : 254)>;
+
+/** A STRING VAR_IN_OUT or VAR_OUTPUT argument for a parameter of declared length N (see IECBasicStringArg). */
+template<size_t N, typename Target>
+IECBasicStringArg<CHAR_t, IECString, IECStringVar, N, Target> iec_string_arg(Target& target) noexcept {
+    return IECBasicStringArg<CHAR_t, IECString, IECStringVar, N, Target>(target);
+}
 
 // Deferred definition: IECString::operator=(const IECStringVar<OtherLen>&)
 // Template deduction doesn't consider user-defined conversions, so we need

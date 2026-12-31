@@ -573,3 +573,133 @@ describe("Test File Analysis - Mock validation", () => {
     expect(result.warnings).toHaveLength(0);
   });
 });
+
+// =============================================================================
+// Call checks and CONFIGURATION globals in a test body
+// =============================================================================
+
+describe("analyzeTestFile - call checks", () => {
+  const SOURCE = `
+FUNCTION Gain : INT
+VAR_INPUT x : INT; END_VAR
+Gain := x * 2;
+END_FUNCTION
+`;
+
+  it("rejects an unknown argument name with the test file and line", () => {
+    const { errors } = analyzeTest(
+      SOURCE,
+      "TEST 'r'\n  VAR v : INT; END_VAR\n  v := LIMIT(MIN := 0, IN := 50, MX := 10);\nEND_TEST\n",
+    );
+    expect(errors).toContainEqual(
+      expect.objectContaining({
+        file: "test.st",
+        line: 3,
+        message:
+          "Named argument 'MIN' does not match any parameter of function 'LIMIT'",
+      }),
+    );
+  });
+
+  it("rejects an unknown argument name inside an assertion nested in IF", () => {
+    const { errors } = analyzeTest(
+      SOURCE,
+      "TEST 'r'\n  IF TRUE THEN\n    ASSERT_EQ(Gain(y := 1), 2);\n  END_IF;\nEND_TEST\n",
+    );
+    expect(errors).toContainEqual(
+      expect.objectContaining({ file: "test.st", line: 3 }),
+    );
+  });
+
+  it("accepts correct calls", () => {
+    const { errors } = analyzeTest(
+      SOURCE,
+      "TEST 'r'\n  VAR v : INT; END_VAR\n  v := LIMIT(MN := 0, IN := 50, MX := 10);\n  ASSERT_EQ(Gain(x := v), 20);\nEND_TEST\n",
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it("resolves CONFIGURATION globals in a test body", () => {
+    const { errors } = analyzeTest(
+      `PROGRAM main
+VAR_EXTERNAL g : DINT; END_VAR
+g := g + 1;
+END_PROGRAM
+CONFIGURATION c
+  VAR_GLOBAL g : DINT; END_VAR
+  RESOURCE r ON PLC
+    TASK t(INTERVAL := T#20ms, PRIORITY := 1);
+    PROGRAM i WITH t : main;
+  END_RESOURCE
+END_CONFIGURATION
+`,
+      "TEST 'r'\n  g := 3;\n  ASSERT_EQ(g, 3);\nEND_TEST\n",
+    );
+    expect(errors).toEqual([]);
+  });
+});
+
+// =============================================================================
+// Enumerated results of project blocks in a test body
+// =============================================================================
+
+describe("analyzeTestFile - enumerated values from project blocks", () => {
+  const SOURCE = `
+TYPE E_X : (eOne := 1, eTwo := 2); END_TYPE
+TYPE E_Y : (yOne := 1, yTwo := 2); END_TYPE
+TYPE S_X : STRUCT v : INT; END_STRUCT; END_TYPE
+FUNCTION_BLOCK FB_A
+VAR_OUTPUT o : E_X; END_VAR
+METHOD PUBLIC Get : E_X
+Get := E_X.eTwo;
+END_METHOD
+METHOD PUBLIC GetY : E_Y
+GetY := E_Y.yTwo;
+END_METHOD
+METHOD PUBLIC GetS : S_X
+GetS.v := 2;
+END_METHOD
+o := E_X.eTwo;
+END_FUNCTION_BLOCK
+FUNCTION F_Get : E_X
+F_Get := E_X.eTwo;
+END_FUNCTION
+`;
+
+  it("accepts a method's enumerated result stored in a variable of that type", () => {
+    const { errors } = analyzeTest(
+      SOURCE,
+      "TEST 'm'\n  VAR a : FB_A; r : E_X; END_VAR\n  r := a.Get();\n  ASSERT_EQ(TO_INT(r), 2, 'eTwo');\nEND_TEST\n",
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it("accepts an enumerated VAR_OUTPUT of a block stored in a variable of that type", () => {
+    const { errors } = analyzeTest(
+      SOURCE,
+      "TEST 'o'\n  VAR a : FB_A; r : E_X; END_VAR\n  a();\n  r := a.o;\nEND_TEST\n",
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it("accepts a function's enumerated result and a method's structure result", () => {
+    const { errors } = analyzeTest(
+      SOURCE,
+      "TEST 'f'\n  VAR a : FB_A; r : E_X; s : S_X; END_VAR\n  r := F_Get();\n  s := a.GetS();\nEND_TEST\n",
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it("still rejects a method's result of another enumerated type", () => {
+    const { errors } = analyzeTest(
+      SOURCE,
+      "TEST 'y'\n  VAR a : FB_A; r : E_X; END_VAR\n  r := a.GetY();\nEND_TEST\n",
+    );
+    expect(errors).toContainEqual(
+      expect.objectContaining({
+        line: 3,
+        message: "Cannot assign E_Y to E_X",
+      }),
+    );
+  });
+});
